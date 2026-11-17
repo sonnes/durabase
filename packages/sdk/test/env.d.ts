@@ -9,7 +9,7 @@ declare global {
       FILES: DurableObjectNamespace<import("../src").FilesDO>;
       FILES_BUCKET: R2Bucket;
       DURABASE_LIMIT: import("../src").Limiter;
-      DURABASE: DurableObjectNamespace<import("../src").ManagementDO>;
+      DURABASE_ADMINS: string;
     }
   }
 }

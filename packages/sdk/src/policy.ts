@@ -1,7 +1,7 @@
 // The policies of a DO. `durabase gen` reads policies.yaml and writes the
 // list into durabase.gen.ts, and each DO gets the list as an option:
 //
-//   { uri: "drb://*/orders", action: "select", rule: '{"customer_email":{"eq":"$auth.email"}}' }
+//   { uri: "db://*/orders", action: "select", rule: '{"customer_email":{"eq":"$auth.email"}}' }
 //
 // A rule is the where JSON of a query, with vars in place of values. An
 // object: each condition must match. A list: one object must match. true

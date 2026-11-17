@@ -21,7 +21,9 @@ You write SQL schema files, plain functions and policies. durabase writes the mi
 | `mailbox()` | A Durable Object for one email address: the inbox, the outbox and sent. It sends with Cloudflare Email Service and receives with Email Routing. |
 | `auth()` | A Durable Object that keeps the users, the sign-in codes and the sessions. |
 | `files()` | A Durable Object with one row for each file. R2 keeps the bytes. |
+| `create()`, `remove()` | Make a database, a realm or a mailbox before its first call, and erase it. |
 | `serve()` | The HTTP routes of the databases, the mailboxes, sign-in and the files. |
+| `studio()` | An admin UI for the rows, the users, the mail, the files and the audit log. |
 | `policies.yaml` | The rules that decide what a caller over HTTP can read and write. |
 
 ## Install
@@ -128,10 +130,12 @@ export const Database = database({ migrations, functions });
 ### 5. Use the Client
 
 ```ts
-import { createClient } from "@durabaseio/sdk";
+import { create, createClient } from "@durabaseio/sdk";
 import type { Database } from "./durabase.gen";
 
-const db = createClient<Database>("drb://shop", { env });
+await create(env, "db://shop"); // one time, before the first call
+
+const db = createClient<Database>("db://shop", { env });
 
 const { data, error } = await db
   .from("orders")
@@ -154,16 +158,40 @@ const [order, items] = await db.batch([
 ]);
 ```
 
-The first argument of the client is a URI. The scheme names the Durable Object, and the name after `//` is the name of the object: `drb://shop` is the Database DO with the name `shop`.
+The first argument of the client is a URI. The scheme names the Durable Object, and the name after `//` is the name of the object: `db://shop` is the Database DO with the name `shop`.
 
 | Target | Use |
 |---|---|
-| `createClient("drb://shop", { env })` | In a Worker. The call goes over Workers RPC to the binding `DB`. The caller is the service role, and the policies do not apply. |
-| `createClient("drb://shop")` | In a browser. The call goes to `POST /drb/shop` on the site, with the session cookie. The policies apply. |
-| `createClient(env.DB, { name })` | In a Worker, with a namespace. The default name is `db`. |
+| `createClient("db://shop", { env })` | In a Worker. The call goes over Workers RPC to the binding `DB`. The caller is the service role, and the policies do not apply. |
+| `createClient("db://shop")` | In a browser. The call goes to `POST /db/shop` on the site, with the session cookie. The policies apply. |
+| `createClient(env.DB, { name })` | In a Worker, with the name of a database. The default name is `db`. |
 | `createClient({ fetcher, url })` | Through a service binding. |
 
-The scheme `mail` uses the binding `MAILBOX`, and `files` uses `FILES` and `FILES_BUCKET`. `createClient("drb://shop", { env, binding })` changes the binding. A `mail://` client needs `env`, because `serve()` has no route for a mailbox.
+The scheme `mail` uses the binding `MAILBOX`, and `files` uses `FILES` and `FILES_BUCKET`. `createClient("db://shop", { env, binding })` changes the binding. A `mail://` client needs `env`, because `serve()` has no route for a mailbox.
+
+## Create a Database
+
+A database, a realm and a mailbox answer calls only after `create()`. A call to a name that nobody created gets the error `-32007`, or a 404 over HTTP. This call writes nothing, so a request cannot make a Durable Object.
+
+```ts
+import { create, remove } from "@durabaseio/sdk";
+
+await create(env, "db://shop");                 // { created: true }
+await create(env, "db://shop");                 // { created: false }, and the rows stay
+await create(env, "auth://main");               // the realm of serve() and studio()
+await create(env, "mail://orders@example.com"); // the sender of the sign-in email
+
+await remove(env, "db://shop");                 // { removed: true }
+```
+
+- `create()` writes a flag into the storage of the Durable Object, and then applies the migrations. If the flag exists, `create()` changes nothing.
+- `remove()` erases all data and the audit log. Then the name gets `-32007` until `create()` makes it again.
+- `remove()` of a mailbox does not erase its files in the R2 bucket `MAILBOX_FILES`.
+- Each call returns its error as a value, such as `{ error: { code: -32602, message } }`.
+- A bucket needs no `create()`. The `buckets` of `files()` make it.
+- `create(env, uri, { actor })` writes the email of an admin into the audit row. The option `bindings` changes the bindings `DB`, `AUTH` and `MAILBOX`.
+
+CAUTION: `create()` erases the data of a Durable Object that has no flag. A Durable Object from 0.0.4 or earlier has no flag. Export its rows before you upgrade.
 
 ## Serve the Routes over HTTP
 
@@ -176,14 +204,14 @@ export const Auth = auth({ from: "orders@example.com" });
 
 export default {
   async fetch(request: Request, env: Env) {
-    return (await serve(request, env, { databases: ["shop"] })) ?? new Response("not found", { status: 404 });
+    return (await serve(request, env)) ?? new Response("not found", { status: 404 });
   },
 };
 ```
 
 | Route | URI | Does |
 |---|---|---|
-| `POST /drb/<name>` | `drb://<name>` | Row calls and functions, as JSON-RPC 2.0 |
+| `POST /db/<name>` | `db://<name>` | Row calls and functions, as JSON-RPC 2.0 |
 | `POST /auth/main` | `auth://main` | `signInWithOtp`, `verifyOtp`, `getUser` and `signOut` |
 | `GET /auth/main/callback` | | The link of the sign-in email |
 | `GET`, `PUT /files/<bucket>/<name>` | `files://<bucket>/<name>` | A download and an upload |
@@ -195,14 +223,13 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 
 | Option | Default | Use |
 |---|---|---|
-| `databases` | No database | The names that `/drb/<name>` serves: a list, or a function such as `(name) => name.startsWith("tenant-")`. Each other name gets a 404. |
 | `maxBody` | `1000000` | The largest JSON-RPC body, in bytes. A larger body gets a 413. An upload has the `maxSize` of its bucket. |
-| `bindings` | `DB`, `AUTH`, `FILES`, `FILES_BUCKET`, `DURABASE_LIMIT` | The names of the bindings: `drb`, `auth`, `files`, `filesBucket` and `limit`. |
+| `bindings` | `DB`, `AUTH`, `FILES`, `FILES_BUCKET`, `DURABASE_LIMIT` | The names of the bindings: `db`, `auth`, `files`, `filesBucket` and `limit`. |
 | `realm` | `main` | The name of the Auth DO. |
 | `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
 | `locationHint` | | Where Cloudflare creates a Database DO, on the first call. |
 
-A call to a new name creates a Durable Object. So `/db` serves only the names of `databases`, and with no `databases` it serves no database. A batch has 100 calls at most.
+`/db/<name>` serves each database that `create()` made. Each other name gets a 404. A batch has 100 calls at most.
 
 ### Rate Limit
 
@@ -236,7 +263,7 @@ if (refused) return refused;
 A customer signs in with a link or a 6-digit code from one email. The Mailbox DO of the `from` address sends the email.
 
 ```ts
-const db = createClient<Database>("drb://shop");
+const db = createClient<Database>("db://shop");
 
 await db.auth.signInWithOtp({ email: "asha@example.com", next: "/orders" });
 const { data: user, error } = await db.auth.verifyOtp({ email: "asha@example.com", code: "482913" });
@@ -288,19 +315,19 @@ type Auth =
 Write the policies in `durabase/policies.yaml`. Each key is the URI of a table, a column or a group of files. Each value gives a rule for `select`, `insert`, `update` or `delete`:
 
 ```yaml
-drb://shop/orders:
+db://shop/orders:
   select: { customer_email: { eq: $auth.email } }
 
-drb://shop/orders#customer:          # a column
+db://shop/orders#customer:          # a column
   select: false
 
-drb://shop/order_items:
+db://shop/order_items:
   select:
     orders:                         # one row of orders must match
       id: { eq: $row.order_id }
       customer_email: { eq: $auth.email }
 
-drb://*/products:                    # each namespace
+db://*/products:                    # each database
   select: true
 
 files://media/avatars/*:
@@ -465,6 +492,54 @@ const ok = await verifyValue(env.NEWSLETTER_SECRET, `leave:${email}`, s);
 Give each kind of value its own prefix, such as `confirm:` and `leave:`. A signature for one kind is then not valid for the other.
 - The client can only select rows. Each change goes through `send`, `reply`, `mark_read` or `move`.
 - Mail to an address that is not in `addresses` gets a permanent SMTP error.
+
+## Studio
+
+`studio()` serves an admin UI at `/_durabase`. It returns `undefined` for each other path:
+
+```ts
+import { serve, studio } from "@durabaseio/sdk";
+
+export default {
+  async fetch(request: Request, env: Env) {
+    const options = { databases: ["shop"], mailboxes: ["orders@example.com"] };
+    return (
+      (await studio(request, env, options)) ??
+      (await serve(request, env)) ??
+      new Response("not found", { status: 404 })
+    );
+  },
+};
+```
+
+To sign in to the studio:
+
+1. Create the realm `auth://main` and the mailbox of its `from` address.
+2. Set the secret `DURABASE_ADMINS` to the email addresses of the admins, divided by commas.
+3. Open `/_durabase`, and sign in with the code from the email.
+
+When an address in `DURABASE_ADMINS` signs in, the studio adds the user to the group `admin`. Each user in this group is an admin. The studio runs each call of an admin as the service role, so the policies do not apply. It refuses a call from another origin.
+
+| Page | Shows |
+|---|---|
+| Database | The tables of one database and their rows. An admin can insert, edit and delete a row by its key, and create or remove a database. |
+| Auth | The users and the sessions of one realm. An admin can sign out a session and change the groups of a user. |
+| Mail | The folders of one mailbox. An admin can send a failed message again. |
+| Files | The files of each bucket. An admin can delete a file. |
+| Audit | The changes to one database, realm or mailbox, or to the files, the newest first. |
+
+Each change from the studio writes a row into the audit log of the Durable Object that it changed. The row keeps the time, the email of the admin, the action, the path, such as `orders` or `sessions/<id>`, and the detail. A change from `create()` with no `actor` shows as app code.
+
+`studio()` takes these options:
+
+| Option | Default | Use |
+|---|---|---|
+| `path` | `/_durabase` | The path of the studio. |
+| `realm` | `main` | The realm of the admins. |
+| `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
+| `admins` | `DURABASE_ADMINS` | The binding of the list of admin addresses. |
+| `databases`, `realms`, `mailboxes` | `[]`, `[realm]`, `[]` | The names that the studio lists. An admin can also type a name. |
+| `bindings` | `DB`, `AUTH`, `MAILBOX`, `FILES`, `FILES_BUCKET` | The names of the bindings. |
 
 ## Protocol
 

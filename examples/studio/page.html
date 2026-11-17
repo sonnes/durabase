@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Durabase Databases</title>
+<style>
+  :root { --bg: #fafaf9; --fg: #1c1917; --dim: #78716c; --line: #e7e5e4; --ok: #15803d; --bad: #b91c1c; --card: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1c1917; --fg: #fafaf9; --dim: #a8a29e; --line: #44403c; --ok: #4ade80; --bad: #f87171; --card: #292524; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { color: var(--dim); margin: 0 0 16px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+  input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); cursor: pointer; }
+  button:hover { border-color: var(--dim); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin: 0 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-family: ui-monospace, monospace; font-size: 12px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  .log div { font-family: ui-monospace, monospace; font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Durabase databases</h1>
+  <p>Each name is one database. A database answers calls only after you create it. The studio is at <a href="/_durabase">/_durabase</a>.</p>
+  <div class="bar">
+    <input id="name" value="acme" aria-label="Database name">
+    <button data-do="note">Add a note</button>
+    <button data-do="create">Create</button>
+    <button data-do="remove">Remove</button>
+  </div>
+  <section><h2>Calls</h2><div class="log" id="log"></div></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const q = () => "?name=" + encodeURIComponent($("name").value.trim());
+
+function log(label, out) {
+  const bad = out && (out.error || out.status >= 400);
+  const div = document.createElement("div");
+  div.innerHTML = `<span class="${bad ? "bad" : "ok"}">${bad ? "✗" : "✓"}</span> ${label} → `;
+  div.append(JSON.stringify(out));
+  $("log").prepend(div);
+}
+
+const actions = {
+  async note() {
+    log(`insert a note into db://${$("name").value}`, await (await fetch("/demo/notes" + q(), { method: "POST", body: "hello at " + new Date().toLocaleTimeString() })).json());
+    log(`select the notes of db://${$("name").value}`, await (await fetch("/demo/notes" + q())).json());
+  },
+  async create() { log(`create db://${$("name").value}`, await (await fetch("/demo/create" + q(), { method: "POST" })).json()); },
+  async remove() { log(`remove db://${$("name").value}`, await (await fetch("/demo/remove" + q(), { method: "POST" })).json()); },
+};
+
+document.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", async () => { await actions[b.dataset.do](); }));
+</script>
+</body>
+</html>

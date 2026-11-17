@@ -7,7 +7,7 @@
 // functions, select only for the rows, an alarm that sends the outbox, and
 // receive() for inbound mail.
 
-import { notCreated } from "../namespace";
+import { notCreated } from "../flag";
 import { database } from "../database";
 import * as functions from "./functions";
 import { migrations } from "./mailbox.gen";
@@ -49,7 +49,7 @@ export function mailbox(options: MailboxOptions = {}) {
     async receive(raw: ReadableStream, envelope: Envelope): Promise<{ error?: string }> {
       if (!this.created) {
         await raw.cancel();
-        return { error: notCreated(`mail://${this.address}`).message };
+        return { error: notCreated("mail", this.address).message };
       }
       await receive(this.ctx.storage, this.binding<R2Bucket>(bucketBinding), this.address, raw, envelope);
       return {};

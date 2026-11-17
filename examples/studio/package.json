@@ -1,0 +1,8 @@
+{
+  "name": "durabase-studio-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "../../packages/sdk/node_modules/.bin/wrangler dev --persist-to .wrangler/state"
+  }
+}

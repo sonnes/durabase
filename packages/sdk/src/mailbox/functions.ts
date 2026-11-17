@@ -203,3 +203,18 @@ export const move = fn((tx, args: z.input<typeof MoveInput>): void => {
   const changed = tx.from("messages").update({ folder: a.folder }).eq("id", a.id).in("folder", ["inbox", "trash"]).run();
   if (changed === 0) throw new Error(`the mailbox has no inbound message ${a.id}`);
 });
+
+const RetryInput = z.object({ id: z.string() });
+
+// Moves a failed message back to the outbox. The alarm sends it again, with
+// a new count of attempts.
+export const retry = fn((tx, args: z.input<typeof RetryInput>): void => {
+  const a = parse(RetryInput, args);
+  const changed = tx
+    .from("messages")
+    .update({ folder: "outbox", attempts: 0, error: null, due_at: tx.now })
+    .eq("id", a.id)
+    .eq("folder", "failed")
+    .run();
+  if (changed === 0) throw new Error(`the mailbox has no failed message ${a.id}`);
+});

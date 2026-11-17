@@ -1,5 +1,5 @@
 export { createClient, DurabaseClient, type ClientOptions, type Target } from "./client";
-export { database, type DatabaseOptions, type DatabaseRpc } from "./database";
+export { database, type ColumnInfo, type DatabaseOptions, type DatabaseRpc, type Described, type TableSummary } from "./database";
 export { createFn, fn, type DurabaseFunction, type FunctionsOf, type Tx } from "./fn";
 export { migrate, type Migration } from "./migrate";
 export { DurabaseError, ErrorCode, type RpcError, type RpcRequest, type RpcResponse } from "./protocol";
@@ -19,16 +19,6 @@ export { mailbox, type MailboxDO, type MailboxOptions } from "./mailbox/mailbox"
 export type { Address, ReplyInput, SendInput } from "./mailbox/functions";
 export type { Database as Mailbox, Tables as MailboxTables } from "./mailbox/mailbox.gen";
 export { receiveEmail, type Attachment, type Envelope, type ReceiveOptions } from "./mailbox/receive";
-export {
-  create,
-  management,
-  remove,
-  type Actor,
-  type Created,
-  type ListOptions,
-  type ManagementDO,
-  type ManagementError,
-  type ManagementOptions,
-  type Namespace,
-  type Removed,
-} from "./management/management";
+export { create, remove, type CreateError, type CreateOptions, type Created, type Removed } from "./create";
+export type { AuditOptions, AuditRow } from "./audit";
+export { studio, type StudioOptions } from "./studio/studio";

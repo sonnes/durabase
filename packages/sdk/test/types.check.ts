@@ -49,4 +49,4 @@ declare const workerEnv: Cloudflare.Env;
 const media: FilesClient = createClient("files://media", { env: workerEnv, origin: "https://shop.example" });
 void media;
 // @ts-expect-error the env is not the second argument
-createClient("drb://shop", workerEnv, {});
+createClient("db://shop", workerEnv, {});

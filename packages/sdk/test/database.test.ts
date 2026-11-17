@@ -8,7 +8,7 @@ import { created } from "./create";
 
 // Each test gets its own Database DO, so the tests do not share rows.
 async function freshDb() {
-  return createClient<Database>(env.DB, { name: await created(env.DB, "drb", crypto.randomUUID()) });
+  return createClient<Database>(env.DB, { name: await created(env.DB, "db", crypto.randomUUID()) });
 }
 
 const customer = { name: "Asha", phone: "99999 00000" };
@@ -28,7 +28,7 @@ async function order(db: Awaited<ReturnType<typeof freshDb>>, n = 1) {
 
 describe("migrations", () => {
   it("applies each migration one time, in order", async () => {
-    const name = await created(env.DB, "drb", crypto.randomUUID());
+    const name = await created(env.DB, "db", crypto.randomUUID());
     await createClient<Database>(env.DB, { name }).from("orders").select("id");
     const stub = env.DB.get(env.DB.idFromName(name));
     const rows = await runInDurableObject(stub, (_i, state) =>
@@ -224,12 +224,12 @@ describe("batches", () => {
   });
 });
 
-describe("the /drb/<namespace> route", () => {
+describe("the /db/<name> route", () => {
   const post = (body: unknown, init: RequestInit = {}) =>
-    SELF.fetch("https://test/drb/http", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), ...init });
+    SELF.fetch("https://test/db/http", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), ...init });
 
   it("gives anon no rows of a table with no policy", async () => {
-    await createClient<Database>("drb://http", { env }).from("counters").insert({ name: "secret", value: 1 });
+    await createClient<Database>("db://http", { env }).from("counters").insert({ name: "secret", value: 1 });
     const res = await post({ jsonrpc: "2.0", id: 1, method: "select", params: { table: "counters" } });
     expect(await res.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { rows: [], count: 0 } });
   });
@@ -239,7 +239,7 @@ describe("the /drb/<namespace> route", () => {
     expect(await res.json()).toEqual({
       jsonrpc: "2.0",
       id: 1,
-      error: { code: -32005, message: "no access to insert drb://http/counters" },
+      error: { code: -32005, message: "no access to insert db://http/counters" },
     });
   });
 
@@ -255,20 +255,20 @@ describe("the /drb/<namespace> route", () => {
     expect(await bad.json()).toMatchObject({ error: { code: -32700 } });
     const wrong = await post({ id: 1, method: "select" });
     expect(await wrong.json()).toMatchObject({ id: 1, error: { code: -32600 } });
-    const get = await SELF.fetch("https://test/drb/http");
+    const get = await SELF.fetch("https://test/db/http");
     expect(get.status).toBe(405);
   });
 
   it("answers 404 for a path that is not a durabase route", async () => {
-    expect((await SELF.fetch("https://test/drb/http/orders", { method: "POST", body: "{}" })).status).toBe(404);
-    expect((await SELF.fetch("https://test/drb/Not_A_Name!", { method: "POST", body: "{}" })).status).toBe(404);
+    expect((await SELF.fetch("https://test/db/http/orders", { method: "POST", body: "{}" })).status).toBe(404);
+    expect((await SELF.fetch("https://test/db/Not_A_Name!", { method: "POST", body: "{}" })).status).toBe(404);
     // serve() has no route for a Mailbox.
     expect((await SELF.fetch("https://test/mail/orders@shop.example", { method: "POST", body: "{}" })).status).toBe(404);
     expect((await SELF.fetch("https://test/other", { method: "POST", body: "{}" })).status).toBe(404);
   });
 
   it("works with the client and a URI", async () => {
-    const db = createClient<Database>("drb://http", { origin: "https://test", fetch: (i, init) => SELF.fetch(i, init) });
+    const db = createClient<Database>("db://http", { origin: "https://test", fetch: (i, init) => SELF.fetch(i, init) });
     const { data } = await db.rpc("whoami");
     expect(data).toEqual({ role: "anon" });
   });

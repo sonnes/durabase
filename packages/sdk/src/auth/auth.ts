@@ -1,5 +1,5 @@
 // The Auth Durable Object. One DO keeps the users, the open sign-in codes and
-// the sessions of a realm, for all namespaces. A project exports it with one
+// the sessions of a realm, for all databases. A project exports it with one
 // line:
 //
 //   export const Auth = auth({ from: "orders@littleplay.co" });

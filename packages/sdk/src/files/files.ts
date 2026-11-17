@@ -14,6 +14,7 @@
 // then tells the DO.
 
 import { DurableObject } from "cloudflare:workers";
+import { auditLog, record, type AuditOptions, type AuditRow } from "../audit";
 import type { Auth } from "../caller";
 import { migrate } from "../migrate";
 import { compileRule, type Action, type Fragment, type Policy, type Rule, type Vars } from "../policy";
@@ -137,6 +138,21 @@ export function files(options: FilesOptions) {
         this.#limits(a.bucket, a.name, a.size, a.type);
         return this.ctx.storage.transactionSync(() => ({ replaced: this.#write(auth, { ...a, metadata: a.metadata ?? null }) }));
       });
+    }
+
+    // Writes an audit row. path is <bucket>/<name>. detail is JSON.
+    async record(actor: string | null, action: string, path: string, detail?: string): Promise<void> {
+      record(this.ctx.storage, actor, action, path, detail ?? null);
+    }
+
+    // The audit rows, the newest first.
+    async auditLog(options: AuditOptions = {}): Promise<AuditRow[]> {
+      return auditLog(this.ctx.storage, options);
+    }
+
+    // The buckets of the options, with their limits. The studio reads it.
+    async buckets(): Promise<({ name: string } & Bucket)[]> {
+      return Object.entries(options.buckets).map(([name, b]) => ({ name, ...b }));
     }
 
     // True if a download from the bucket needs no policy.

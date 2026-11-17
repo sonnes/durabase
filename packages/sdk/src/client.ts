@@ -1,7 +1,7 @@
 // The JS client, in the style of supabase-js:
 //
-//   const db = createClient<Database>("drb://shop");           // in the browser: POST /drb/shop
-//   const db = createClient<Database>("drb://shop", { env });  // in the Worker: the binding DB
+//   const db = createClient<Database>("db://shop");           // in the browser: POST /db/shop
+//   const db = createClient<Database>("db://shop", { env });  // in the Worker: the binding DB
 //   const { data, error } = await db.from("orders").select("id", "state").eq("state", "paid");
 //   const { data: order } = await db.rpc("create_order", { items, customer });
 //
@@ -18,7 +18,7 @@ import { BINDINGS, parseUri, routeOf } from "./uri";
 
 type Transport = (body: RpcBody) => Promise<RpcResponse | RpcResponse[] | undefined>;
 
-// A namespace of any durabase DO: a Database or a Mailbox.
+// The binding of any durabase DO: a Database or a Mailbox.
 type AnyNamespace = DurableObjectNamespace<any>;
 
 export type Target =
@@ -79,7 +79,7 @@ interface Http {
 function uriTransport(uri: string, options: ClientOptions): { transport: Transport; http?: Http } {
   const address = parseUri(uri);
   const env = options.env;
-  if (address.path.length > 0) throw new TypeError(`a client needs a store URI, such as drb://shop, not ${uri}`);
+  if (address.path.length > 0) throw new TypeError(`a client needs a store URI, such as db://shop, not ${uri}`);
   // serve() has no route for a Mailbox, so only code with the binding can call it.
   if (address.scheme === "mail" && !env) throw new TypeError(`${uri} needs { env }: only a Worker can call a Mailbox`);
   if (env) {
@@ -227,9 +227,9 @@ export class DurabaseClient<DB extends DatabaseShape = AnyDatabase> {
   }
 }
 
-// createClient("drb://shop")                  over HTTP, to /drb/shop on this site
-// createClient("drb://shop", { env })         with the binding DB, as the service role
-// createClient(env.DB, { name: "shop" })     with a namespace, as the service role
+// createClient("db://shop")                  over HTTP, to /db/shop on this site
+// createClient("db://shop", { env })         with the binding DB, as the service role
+// createClient(env.DB, { name: "shop" })     with a binding, as the service role
 // createClient("files://media")             the client of one bucket
 export function createClient(uri: `files://${string}`, options?: ClientOptions): FilesClient;
 export function createClient<DB extends DatabaseShape = AnyDatabase>(target: Target, options?: ClientOptions): DurabaseClient<DB>;
@@ -282,7 +282,7 @@ export class AuthClient {
 
   private async call<T>(method: string, params: object): Promise<Result<T>> {
     if (!this.http) {
-      return failed({ code: ErrorCode.InvalidRequest, message: "db.auth needs a client over HTTP, such as createClient(\"drb://shop\")" });
+      return failed({ code: ErrorCode.InvalidRequest, message: "db.auth needs a client over HTTP, such as createClient(\"db://shop\")" });
     }
     const res = await this.http.fetch(`${this.http.origin}/auth/${encodeURIComponent(this.realm)}`, {
       method: "POST",

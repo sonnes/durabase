@@ -57,7 +57,7 @@ async function signIn(email: string): Promise<string> {
 }
 
 async function whoami(cookie: string, origin = ORIGIN) {
-  const res = await SELF.fetch(`${ORIGIN}/drb/session`, {
+  const res = await SELF.fetch(`${ORIGIN}/db/session`, {
     method: "POST",
     headers: { cookie, origin },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fn.whoami" }),
@@ -241,7 +241,7 @@ describe("the session", () => {
 
   it("accepts the access token in a Bearer header", async () => {
     const token = await signAccess(SECRET, { id: "u1", email: "a@example.com", groups: ["staff"] }, "s1");
-    const res = await SELF.fetch(`${ORIGIN}/drb/session`, {
+    const res = await SELF.fetch(`${ORIGIN}/db/session`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fn.whoami" }),
@@ -383,7 +383,7 @@ describe("the client", () => {
       }
       return res;
     };
-    const db = createClient("drb://client-test", { origin: ORIGIN, fetch: fetchWithJar });
+    const db = createClient("db://client-test", { origin: ORIGIN, fetch: fetchWithJar });
     const email = freshEmail();
     expect((await db.auth.signInWithOtp({ email })).error).toBeNull();
     const { code } = await lastEmail(email);
@@ -400,7 +400,7 @@ describe("the client", () => {
   });
 
   it("has no session with a binding", async () => {
-    const db = createClient("drb://shop", { env });
+    const db = createClient("db://shop", { env });
     expect((await db.auth.getUser()).error).toMatchObject({ code: -32600 });
   });
 });

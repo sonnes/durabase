@@ -1,22 +1,22 @@
 // The URIs of durabase. explain/uris.md in the docs repo has the grammar:
 //
-//   drb://shop/orders/LP-1004#state
+//   db://shop/orders/LP-1004#state
 //   mail://help@littleplay.co/messages
 //   auth://main/users/4b1e…
 //   files://media/products/brick-kit/1.jpg
 //
 // Each URI has one route: the scheme, then the authority, then the path.
-// drb://shop is POST /drb/shop.
+// db://shop is POST /db/shop.
 
-export type Scheme = "drb" | "mail" | "auth" | "files";
-const SCHEMES: readonly string[] = ["drb", "mail", "auth", "files"];
+export type Scheme = "db" | "mail" | "auth" | "files";
+const SCHEMES: readonly string[] = ["db", "mail", "auth", "files"];
 
 const LABEL = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const ADDRESS = /^[a-z0-9._+-]+@[a-z0-9][a-z0-9.-]*$/;
 
 export interface Address {
   scheme: Scheme;
-  // The DO name: a namespace, an email address, a realm, or a bucket.
+  // The DO name: a database, an email address, a realm, or a bucket.
   authority: string;
   // The parts after the authority, decoded.
   path: string[];
@@ -26,7 +26,7 @@ function validAuthority(scheme: Scheme, authority: string): boolean {
   return scheme === "mail" ? ADDRESS.test(authority) : LABEL.test(authority);
 }
 
-// "drb://shop" → { scheme: "drb", authority: "shop", path: [] }
+// "db://shop" → { scheme: "db", authority: "shop", path: [] }
 export function parseUri(uri: string): Address {
   const m = /^([a-z]+):\/\/([^/#?]+)(\/[^#?]*)?$/.exec(uri);
   if (!m || !SCHEMES.includes(m[1])) throw new TypeError(`not a durabase URI: ${uri}`);
@@ -37,7 +37,7 @@ export function parseUri(uri: string): Address {
   return { scheme, authority, path };
 }
 
-// "/drb/shop" → { scheme: "drb", authority: "shop", path: [] }
+// "/db/shop" → { scheme: "db", authority: "shop", path: [] }
 export function parseRoute(pathname: string): Address | undefined {
   const parts = pathname.split("/").filter(Boolean);
   if (parts.length < 2 || !SCHEMES.includes(parts[0])) return undefined;
@@ -56,14 +56,14 @@ export function parseRoute(pathname: string): Address | undefined {
   }
 }
 
-// The route of a URI: drb://shop → /drb/shop.
+// The route of a URI: db://shop → /db/shop.
 export function routeOf(address: Address): string {
   return ["", address.scheme, encodeURIComponent(address.authority), ...address.path.map(encodeURIComponent)].join("/").replaceAll("%40", "@");
 }
 
 // The default binding of each scheme.
 export const BINDINGS: Record<Scheme, string> = {
-  drb: "DB",
+  db: "DB",
   mail: "MAILBOX",
   auth: "AUTH",
   files: "FILES",

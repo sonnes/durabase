@@ -8,8 +8,7 @@
       { "name": "DB", "class_name": "Database" },
       { "name": "MAILBOX", "class_name": "Mailbox" },
       { "name": "AUTH", "class_name": "Auth" },
-      { "name": "FILES", "class_name": "Files" },
-      { "name": "DURABASE", "class_name": "Management" }
+      { "name": "FILES", "class_name": "Files" }
     ]
   },
   "r2_buckets": [
@@ -20,9 +19,8 @@
     { "tag": "v1", "new_sqlite_classes": ["Database"] },
     { "tag": "v2", "new_sqlite_classes": ["Mailbox"] },
     { "tag": "v3", "new_sqlite_classes": ["Auth"] },
-    { "tag": "v4", "new_sqlite_classes": ["Files"] },
-    { "tag": "v5", "new_sqlite_classes": ["Management"] }
+    { "tag": "v4", "new_sqlite_classes": ["Files"] }
   ],
   "ratelimits": [{ "name": "DURABASE_LIMIT", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } }],
-  "vars": { "DURABASE_AUTH_SECRET": "test-secret-of-32-characters-or-more" }
+  "vars": { "DURABASE_AUTH_SECRET": "test-secret-of-32-characters-or-more", "DURABASE_ADMINS": "boss@shop.example, other@shop.example" }
 }

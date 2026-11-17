@@ -1,0 +1,26 @@
+{
+  "name": "durabase-studio-demo",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-10-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "rules": [{ "type": "Text", "globs": ["**/*.html"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "DB", "class_name": "Database" },
+      { "name": "MAILBOX", "class_name": "Mailbox" },
+      { "name": "AUTH", "class_name": "Auth" },
+      { "name": "FILES", "class_name": "Files" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Database", "Mailbox", "Auth", "Files"] }],
+  "r2_buckets": [
+    { "binding": "FILES_BUCKET", "bucket_name": "demo-files" },
+    { "binding": "MAILBOX_FILES", "bucket_name": "demo-mailbox-files" }
+  ],
+  "send_email": [{ "name": "EMAIL" }],
+  // Local values for the demo only.
+  "vars": {
+    "DURABASE_AUTH_SECRET": "demo-secret-of-32-characters-or-more-local",
+    "DURABASE_ADMINS": "admin@demo.example"
+  }
+}

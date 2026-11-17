@@ -121,7 +121,7 @@ func TestTypeScriptPolicies(t *testing.T) {
 	text := TypeScript(snap, nil, Options{
 		Policies: []policies.Policy{
 			{
-				URI:    "drb://*/orders",
+				URI:    "db://*/orders",
 				Action: "select",
 				Rule:   "true",
 			},
@@ -135,7 +135,7 @@ func TestTypeScriptPolicies(t *testing.T) {
 	for _, want := range []string{
 		`import type { Migration, Policy } from "@durabaseio/sdk";`,
 		`export const policies: Policy[] = [`,
-		`  { uri: "drb://*/orders", action: "select", rule: "true" },`,
+		`  { uri: "db://*/orders", action: "select", rule: "true" },`,
 		`  { uri: "files://media/avatars/*", action: "insert", rule: "{\"$auth.role\":{\"eq\":\"authenticated\"}}" },`,
 	} {
 		assert.Contains(t, text, want)

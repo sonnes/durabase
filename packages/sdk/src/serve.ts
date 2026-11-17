@@ -1,6 +1,6 @@
 // Serves the durabase routes of a Worker. Each URI has one route:
 //
-//   POST /drb/<namespace>          the Database DO, as JSON-RPC 2.0
+//   POST /db/<name>               the Database DO, as JSON-RPC 2.0
 //   POST /auth/<realm>            sign-in, sign-out and the current user
 //   GET  /auth/<realm>/callback   the link of the sign-in email
 //   /files/<bucket>/<name>        downloads and uploads (files/serve.ts)
@@ -32,7 +32,7 @@ export interface ServeOptions {
   // The names of the bindings. The defaults are DB, MAILBOX, AUTH, FILES,
   // FILES_BUCKET and DURABASE_LIMIT.
   bindings?: {
-    drb?: string;
+    db?: string;
     auth?: string;
     // The Rate Limiting binding. With no such binding, serve() limits nothing.
     limit?: string;
@@ -78,7 +78,7 @@ export async function serve(request: Request, env: unknown, options: ServeOption
       return serveAuth(request, route, realm, secret, authDO, maxBody);
     case "files":
       return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO), maxBody);
-    case "drb": {
+    case "db": {
       if (route.path.length > 0) return undefined;
       if (request.method !== "POST") return rpcError(null, ErrorCode.InvalidRequest, "use POST with a JSON-RPC 2.0 body", 405);
       const body = await readJson(request, maxBody);
@@ -87,13 +87,13 @@ export async function serve(request: Request, env: unknown, options: ServeOption
         return rpcError(null, ErrorCode.InvalidRequest, `a batch has ${MAX_BATCH} calls at most`);
       }
       const session = await authenticate(request, secret, authDO);
-      const name = options.bindings?.drb ?? BINDINGS.drb;
+      const name = options.bindings?.db ?? BINDINGS.db;
       const ns = binding<DurableObjectNamespace>(e, name);
       const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
       const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
       const result = await stub.rpcAs(body.value, session.auth);
       if (result === undefined) return withCookies(new Response(null, { status: 204 }), session.cookies);
-      // A namespace that nobody created answers each call with NotFound.
+      // A database that nobody created answers each call with NotFound.
       const first = Array.isArray(result) ? result[0] : result;
       const missing = first !== undefined && "error" in first && first.error.code === ErrorCode.NotFound;
       return withCookies(Response.json(result, { status: missing ? 404 : 200 }), session.cookies);
