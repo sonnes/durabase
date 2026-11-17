@@ -1,6 +1,6 @@
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createClient, type Mailbox } from "../src";
 import { signAccess, signRefresh } from "../src/auth/tokens";
 
@@ -402,5 +402,38 @@ describe("the client", () => {
   it("has no session with a binding", async () => {
     const db = createClient("db://shop", { env });
     expect((await db.auth.getUser()).error).toMatchObject({ code: -32600 });
+  });
+});
+
+describe("sign-in on a local site", () => {
+  async function signInAt(origin: string, email: string) {
+    const res = await SELF.fetch(`${origin}/auth/main`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "signInWithOtp", params: { email } }),
+    });
+    return (await res.json()) as { error?: { code: number; message: string } };
+  }
+
+  it("logs the code on localhost", async () => {
+    const log = vi.spyOn(console, "log");
+    const email = freshEmail();
+    expect((await signInAt("http://localhost:8787", email)).error).toBeUndefined();
+    const { code } = await lastEmail(email);
+    expect(log).toHaveBeenCalledWith(`durabase: the sign-in code for ${email} is ${code}`);
+    log.mockRestore();
+  });
+
+  it("does not log the code on another site", async () => {
+    const log = vi.spyOn(console, "log");
+    const email = freshEmail();
+    expect((await signInAt(ORIGIN, email)).error).toBeUndefined();
+    expect(log.mock.calls.flat().join(" ")).not.toContain(email);
+    log.mockRestore();
+  });
+
+  it("refuses plain http on a site that is not local", async () => {
+    const { error } = await signInAt("http://shop.example", freshEmail());
+    expect(error?.message).toBe("the session cookies need https. For wrangler dev, add --local-protocol https, or open localhost.");
   });
 });

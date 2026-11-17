@@ -16,6 +16,7 @@ var version = "0.0.2"
 const usage = `durabase writes migrations and types for a durabase project.
 
 Usage:
+  durabase init [-root .] [-parts db,auth,mail,files] [-from <address>]
   durabase db diff -f <name> [-dir durabase]
   durabase gen [-dir durabase] [-out durabase/durabase.gen.ts] [-functions <dir>]
   durabase version
@@ -23,6 +24,11 @@ Usage:
 The project folder (-dir) holds schema/*.sql and policies.yaml, the desired
 state that you edit, and migrations/*.sql, which durabase writes. durabase gen
 writes the types, the migrations and the policies into one TypeScript file.
+If <dir>/durabase.gen.ts exists, durabase db diff also writes the types.
+
+durabase init writes a new project: the schema, the functions, the policies,
+src/index.ts and .dev.vars. It keeps each file that exists, and adds the
+bindings to wrangler.jsonc.
 `
 
 func main() {
@@ -38,6 +44,8 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	isDiff := len(args) >= 2 && args[0] == "db" && args[1] == "diff"
 	switch {
+	case len(args) >= 1 && args[0] == "init":
+		return initProject(ctx, args[1:])
 	case isDiff:
 		return dbDiff(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "gen":

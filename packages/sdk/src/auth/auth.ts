@@ -16,6 +16,7 @@ import { migrations } from "./auth.gen";
 import * as functions from "./functions";
 import type { Refreshed, User, Verified } from "./functions";
 import { CODE_MINUTES } from "./functions";
+import { isLocalOrigin } from "./session";
 import { codeHash, linkHash, randomCode, randomToken } from "./tokens";
 
 export interface SignInEmail {
@@ -104,6 +105,8 @@ export function auth(options: AuthOptions) {
       const after = next && next !== "/" ? `&next=${encodeURIComponent(next)}` : "";
       const link = `${site}/auth/${encodeURIComponent(this.realm)}/callback?token=${token}${after}`;
       const message = render({ email: address, link, code, minutes: CODE_MINUTES });
+      // Local email goes to no inbox, so wrangler dev shows the code in its log.
+      if (isLocalOrigin(origin)) console.log(`durabase: the sign-in code for ${address} is ${code}`);
       const ns = this.binding<DurableObjectNamespace>(mailboxBinding);
       const mailbox = ns.get(ns.idFromName(options.from)) as unknown as Stub;
       await unwrap(

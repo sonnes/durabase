@@ -60,7 +60,18 @@ func dbDiff(ctx context.Context, args []string) (err error) {
 		okf("No changes. The schema files and the migrations agree.")
 		return nil
 	}
-	return writeMigration(*dir, *name, files, res)
+	err = writeMigration(*dir, *name, files, res)
+	if err != nil {
+		return err
+	}
+
+	// A project that keeps its types at the default path gets new types
+	// with each migration. A project with -out runs durabase gen itself.
+	hasDefaultTypes := fileExists(filepath.Join(*dir, "durabase.gen.ts"))
+	if !hasDefaultTypes {
+		return nil
+	}
+	return genTypes(ctx, []string{"-dir", *dir})
 }
 
 func writeMigration(dir, name string, files []migrations.File, res diff.Result) error {

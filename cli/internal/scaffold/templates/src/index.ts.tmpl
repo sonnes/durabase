@@ -1,0 +1,49 @@
+import { {{.Imports}} } from "@durabaseio/sdk";
+import { migrations, policies } from "../durabase/durabase.gen";
+import * as functions from "../durabase/functions";
+{{- if .Mail}}
+
+// The address that sends the email. Use an address of your domain.
+const SENDER = "{{.From}}";
+{{- end}}
+
+export const Database = database({ migrations, functions, policies });
+{{- if .Auth}}
+export const Auth = auth({ from: SENDER });
+{{- end}}
+{{- if .Mail}}
+export const Mailbox = mailbox();
+{{- end}}
+{{- if .Files}}
+export const Files = files({
+  buckets: {
+    media: { public: true, maxSize: 5_000_000, types: ["image/*"] },
+  },
+  policies,
+});
+{{- end}}
+
+const options = {
+{{- if .Auth}}
+  // serve() and studio() create these names on the first request.
+  create: [{{.Create}}],
+  // The studio at /_durabase lists these names.
+  databases: ["main"],
+  mailboxes: [SENDER],
+{{- else}}
+  // serve() creates these names on the first request.
+  create: [{{.Create}}],
+{{- end}}
+};
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    return (
+{{- if .Auth}}
+      (await studio(request, env, options)) ??
+{{- end}}
+      (await serve(request, env, options)) ??
+      new Response("not found", { status: 404 })
+    );
+  },
+} satisfies ExportedHandler<Env>;

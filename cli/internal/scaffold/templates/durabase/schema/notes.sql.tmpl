@@ -1,0 +1,8 @@
+-- The desired state of the table notes. Edit this file, then run
+-- durabase db diff -f <name> to write the migration and the types.
+create table notes (
+  id text primary key,
+  owner_email text not null,
+  text text not null,
+  created_at integer not null
+);

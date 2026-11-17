@@ -26,6 +26,10 @@ func genTypes(ctx context.Context, args []string) (err error) {
 	if *out == "" {
 		*out = filepath.Join(*dir, "durabase.gen.ts")
 	}
+	isDefaultFunctions := *functions == "" && fileExists(filepath.Join(*dir, "functions", "index.ts"))
+	if isDefaultFunctions {
+		*functions = filepath.Join(*dir, "functions")
+	}
 
 	files, db, err := replay(ctx, *dir)
 	if err != nil {
@@ -58,6 +62,12 @@ func genTypes(ctx context.Context, args []string) (err error) {
 	}
 	okf("Wrote %s (%s, %s)", *out, plural(len(snap.Tables), "table"), plural(len(files), "migration"))
 	return nil
+}
+
+// fileExists reports whether path names a file or a folder.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // genOptions returns the import path of the functions, relative to the

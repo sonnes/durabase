@@ -1,7 +1,7 @@
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { create, createClient, ErrorCode, remove, type DatabaseRpc } from "../src";
+import { create, createClient, ErrorCode, remove, serve, studio, type DatabaseRpc } from "../src";
 import type { Database } from "./durabase.gen";
 
 function stubOf(name: string) {
@@ -126,5 +126,30 @@ describe("a mailbox that nobody created", () => {
     const raw = new Response("From: a@example.com\r\nSubject: Hi\r\n\r\nHi").body!;
     const out = (await stub.receive(raw, { from: "a@example.com", to: address, size: 40 })) as unknown as { error?: unknown };
     expect(out.error).toBe(`no mailbox: mail://${address}. Create it first.`);
+  });
+});
+
+describe("the create option of serve() and studio()", () => {
+  const request = new Request("https://test/some/page");
+
+  it("creates each listed name before the first answer", async () => {
+    const name = crypto.randomUUID();
+    const answer = await serve(request, env, { create: [`db://${name}`] });
+    expect(answer).toBeUndefined();
+    const { error } = await createClient<Database>(env.DB, { name }).from("orders").select("id");
+    expect(error).toBeNull();
+  });
+
+  it("creates the names of studio() too", async () => {
+    const name = crypto.randomUUID();
+    expect(await studio(request, env, { create: [`db://${name}`] })).toBeUndefined();
+    const { error } = await createClient<Database>(env.DB, { name }).from("orders").select("id");
+    expect(error).toBeNull();
+  });
+
+  it("fails each request while a create fails", async () => {
+    const options = { create: ["nope"] };
+    await expect(serve(request, env, options)).rejects.toThrow("create nope");
+    await expect(serve(request, env, options)).rejects.toThrow("create nope");
   });
 });

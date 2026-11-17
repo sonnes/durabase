@@ -14,7 +14,8 @@ You write SQL schema files, plain functions and policies. durabase writes the mi
 | Part | What it does |
 |---|---|
 | `database()` | A Durable Object with SQLite. It applies your migrations on the first call after a deploy, and answers JSON-RPC 2.0 calls for rows and functions. |
-| `durabase db diff` | Compares your schema files with your migrations, and writes the next migration. |
+| `durabase init` | Writes a new project: a schema, a function, the policies, the Worker and the bindings in `wrangler.jsonc`. |
+| `durabase db diff` | Compares your schema files with your migrations, and writes the next migration and the types. |
 | `durabase gen` | Writes the row types, the function types, the migrations and the policies into one TypeScript file. |
 | `createClient()` | `from().select().eq()`, `insert()`, `update()`, `delete()`, `rpc()` and `batch()`, typed from your schema. |
 | `fn()` | A function that runs in the Durable Object, in one SQLite transaction. |
@@ -43,7 +44,34 @@ The SDK runs in Cloudflare Workers. The Durable Objects need SQLite storage: dec
 
 ## Quick Start
 
-### 1. Write the Schema
+### 1. Start a Project
+
+In the folder of a Worker project, run:
+
+```bash
+npx durabase init
+npx wrangler types
+npx wrangler dev
+```
+
+`durabase init` writes these files. It keeps each file that exists.
+
+| File | Contents |
+|---|---|
+| `durabase/schema/notes.sql` | The table `notes` |
+| `durabase/functions/index.ts` | The public function `add_note` |
+| `durabase/policies.yaml` | A user reads only their own notes |
+| `durabase/migrations/0001_init.sql`, `durabase/durabase.gen.ts` | The first migration and the types |
+| `src/index.ts` | The Durable Objects, `serve()` and `studio()` |
+| `.dev.vars` | A random `DURABASE_AUTH_SECRET` for `wrangler dev` |
+
+`init` adds each binding that is missing to `wrangler.jsonc`, and keeps the comments of the file. If the project has no `wrangler.jsonc`, `init` writes one. `init` does not read `wrangler.toml`.
+
+`-parts` selects the parts, such as `-parts db,files`. The default is `db,auth,mail,files`. `auth` also selects `mail`, because a Mailbox sends the sign-in email. `-from` sets the address of that Mailbox.
+
+Then `init` prints the commands that make the R2 buckets and the secrets for a deploy. The steps below show each file of the project.
+
+### 2. Write the Schema
 
 Put the desired state of your database in `durabase/schema/*.sql`. Edit these files, not the migrations.
 
@@ -65,25 +93,26 @@ create table order_items (
 );
 ```
 
-### 2. Write the Migration and the Types
+### 3. Write the Migration and the Types
 
 ```bash
-npx durabase db diff -f init
-npx durabase gen -out src/durabase.gen.ts -functions durabase/functions
+npx durabase db diff -f add_orders
 ```
 
-The first command writes `durabase/migrations/0001_init.sql`. The second command writes `src/durabase.gen.ts`, with the type of each row and the list of migrations. A `CHECK (state IN (...))` becomes a union type: `"pending" | "paid" | "shipped"`.
+This command writes `durabase/migrations/0002_add_orders.sql`. Then it writes `durabase/durabase.gen.ts`, with the type of each row, the functions, the policies and the list of migrations. A `CHECK (state IN (...))` becomes a union type: `"pending" | "paid" | "shipped"`.
 
-Run both commands again after each change to a schema file.
+- `db diff` writes the types only if `durabase/durabase.gen.ts` exists. In a project without `init`, run `npx durabase gen` one time first.
+- After a change to a function or to `policies.yaml`, run `npx durabase gen`.
+- `gen` finds `durabase/functions/index.ts` by itself. For another folder, add `-functions <dir>`. For another output file, add `-out <file>`, and run `gen` after each `db diff`.
 
-### 3. Write Functions
+### 4. Write Functions
 
 A function gets `tx`, which reads and writes rows with no `await`. If the function throws, SQLite rolls back all its writes.
 
 ```ts
 // durabase/functions/index.ts
 import { createFn } from "@durabaseio/sdk";
-import type { Tables } from "../../src/durabase.gen";
+import type { Tables } from "../durabase.gen";
 
 const fn = createFn<Tables>();
 
@@ -108,12 +137,12 @@ export const my_orders = fn.public((tx) => {
 
 A `DurabaseError` keeps its code, here `-32005`. Each other error gives `-32003`.
 
-### 4. Export the Durable Object
+### 5. Export the Durable Object
 
 ```ts
 // src/index.ts
 import { database } from "@durabaseio/sdk";
-import { migrations } from "./durabase.gen";
+import { migrations } from "../durabase/durabase.gen";
 import * as functions from "../durabase/functions";
 
 export const Database = database({ migrations, functions });
@@ -127,11 +156,11 @@ export const Database = database({ migrations, functions });
 }
 ```
 
-### 5. Use the Client
+### 6. Use the Client
 
 ```ts
 import { create, createClient } from "@durabaseio/sdk";
-import type { Database } from "./durabase.gen";
+import type { Database } from "../durabase/durabase.gen";
 
 await create(env, "db://shop"); // one time, before the first call
 
@@ -191,6 +220,13 @@ await remove(env, "db://shop");                 // { removed: true }
 - A bucket needs no `create()`. The `buckets` of `files()` make it.
 - `create(env, uri, { actor })` writes the email of an admin into the audit row. The option `bindings` changes the bindings `DB`, `AUTH` and `MAILBOX`.
 
+To create the fixed names of an app, give them to `serve()` and `studio()` in the option `create`. On the first request of each isolate, each function calls `create()` for each name in the list. If a create fails, each request fails until a create succeeds.
+
+```ts
+const options = { create: ["db://shop", "auth://main", "mail://orders@example.com"] };
+return (await studio(request, env, options)) ?? (await serve(request, env, options));
+```
+
 CAUTION: `create()` erases the data of a Durable Object that has no flag. A Durable Object from 0.0.4 or earlier has no flag. Export its rows before you upgrade.
 
 ## Serve the Routes over HTTP
@@ -228,6 +264,7 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 | `realm` | `main` | The name of the Auth DO. |
 | `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
 | `locationHint` | | Where Cloudflare creates a Database DO, on the first call. |
+| `create` | `[]` | The databases, realms and mailboxes to create on the first request of each isolate. |
 
 `/db/<name>` serves each database that `create()` made. Each other name gets a 404. A batch has 100 calls at most.
 
@@ -294,7 +331,8 @@ npx wrangler secret put DURABASE_AUTH_SECRET
 - `serve()`, `signValue()` and `verifyValue()` throw an error for a secret of fewer than 32 characters.
 - When the access token expires, the Worker gets a new one from the Auth DO with the refresh token. A session lasts 30 days.
 - The refresh token of the step before works for 60 seconds more, for two tabs that refresh together. An older refresh token is a copy, so it ends the session.
-- The cookies need HTTPS, also in local development. Run `wrangler dev --local-protocol https`.
+- The cookies need HTTPS. A browser accepts them on `http://localhost` and `http://127.0.0.1`, so `wrangler dev` works with no change. On another `http` site, `signInWithOtp` fails, and its message gives the fix: `wrangler dev --local-protocol https`.
+- On `localhost` and `127.0.0.1`, the Auth DO writes the sign-in code to the log of `wrangler dev`, because local email goes to no inbox. On another site, it logs no code.
 - A POST with the cookie must come from a page of the site. Else the call is `anon`.
 - A client that is not a browser can send the access token in an `Authorization: Bearer` header.
 - The Auth DO keeps only the hashes of the link and the code. A code stops after 10 minutes, or after 5 wrong tries. One address gets 5 emails in 1 hour at most. After the fifth email, the codes of the sent emails still sign in.
@@ -349,7 +387,7 @@ A rule is the `where` JSON of a query, with vars in place of values:
 `npx durabase gen` checks each table, column, var and operator against the schema, and writes the rules into `durabase.gen.ts` as `policies`. Give the list to each Durable Object. A policy change reaches each Durable Object with the next deploy:
 
 ```ts
-import { migrations, policies } from "./durabase.gen";
+import { migrations, policies } from "../durabase/durabase.gen";
 
 export const Database = database({ migrations, functions, policies });
 ```
@@ -373,7 +411,7 @@ One `Files` Durable Object keeps a row for each file of all buckets. One R2 buck
 
 ```ts
 import { files } from "@durabaseio/sdk";
-import { policies } from "./durabase.gen";
+import { policies } from "../durabase/durabase.gen";
 
 export const Files = files({
   buckets: {
@@ -539,6 +577,7 @@ Each change from the studio writes a row into the audit log of the Durable Objec
 | `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
 | `admins` | `DURABASE_ADMINS` | The binding of the list of admin addresses. |
 | `databases`, `realms`, `mailboxes` | `[]`, `[realm]`, `[]` | The names that the studio lists. An admin can also type a name. |
+| `create` | `[]` | The databases, realms and mailboxes to create on the first request of each isolate. |
 | `bindings` | `DB`, `AUTH`, `MAILBOX`, `FILES`, `FILES_BUCKET` | The names of the bindings. |
 
 ## Protocol

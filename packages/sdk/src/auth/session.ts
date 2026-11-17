@@ -39,6 +39,13 @@ function cookie(name: string, value: string, maxAge: number): string {
   return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+// A browser keeps a Secure cookie of http://localhost, but not of another
+// http site. On a local site, the Auth DO also logs the sign-in code.
+export function isLocalOrigin(origin: string): boolean {
+  const host = new URL(origin).hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
+
 export function signInCookie(nonce: string): string {
   return cookie(SIGNIN_COOKIE, nonce, CODE_MINUTES * 60);
 }

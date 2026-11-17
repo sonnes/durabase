@@ -36,6 +36,29 @@ export async function create(env: object, uri: string, options: CreateOptions = 
   return out.error ? { error: { code: out.error.code, message: out.error.message } } : { created: out.created };
 }
 
+// The create() of each URI in createListed(), one time in each isolate.
+const listed = new Map<string, Promise<void>>();
+
+// Creates each URI of the list one time in each isolate. serve() and studio()
+// call it with their option create. If a create fails, the next call tries
+// again, and each call fails until a create succeeds.
+export async function createListed(env: object, uris: readonly string[] | undefined, options: CreateOptions = {}): Promise<void> {
+  if (!uris || uris.length === 0) return;
+  await Promise.all(uris.map((uri) => createOnce(env, uri, options)));
+}
+
+function createOnce(env: object, uri: string, options: CreateOptions): Promise<void> {
+  const known = listed.get(uri);
+  if (known) return known;
+
+  const once = create(env, uri, options).then((out) => {
+    if (out.error) throw new Error(`create ${uri}: ${out.error.message}`);
+  });
+  once.catch(() => listed.delete(uri));
+  listed.set(uri, once);
+  return once;
+}
+
 // Erases all data and the audit log of the DO. Its name then gets the error
 // NotFound, until create() makes it again.
 export async function remove(env: object, uri: string, options: CreateOptions = {}): Promise<Removed> {

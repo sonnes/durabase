@@ -14,9 +14,10 @@
 
 import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
-import { authenticate, clearCookies, clearSignInCookie, readNonce, sameOrigin, sessionCookies, signInCookie, type Session } from "./auth/session";
+import { authenticate, clearCookies, clearSignInCookie, isLocalOrigin, readNonce, sameOrigin, sessionCookies, signInCookie, type Session } from "./auth/session";
 import { MIN_SECRET, randomToken } from "./auth/tokens";
 import { MAX_BODY, readJson } from "./body";
+import { createListed } from "./create";
 import type { DatabaseRpc } from "./database";
 import type { FilesBindings } from "./files/ops";
 import { serveFiles } from "./files/serve";
@@ -46,11 +47,16 @@ export interface ServeOptions {
   secret?: string;
   // Where Cloudflare creates a Database DO, on the first call only.
   locationHint?: DurableObjectLocationHint;
+  // The databases, realms and mailboxes that serve() creates on the first
+  // request of each isolate, such as ["db://shop", "auth://main"].
+  create?: readonly string[];
 }
 
 type Env = Record<string, unknown>;
 
 export async function serve(request: Request, env: unknown, options: ServeOptions = {}): Promise<Response | undefined> {
+  const createBindings = { db: options.bindings?.db, auth: options.bindings?.auth };
+  await createListed(env as object, options.create, { bindings: createBindings });
   const route = parseRoute(new URL(request.url).pathname);
   // serve() has no route for a Mailbox.
   if (!route || route.scheme === "mail") return undefined;
@@ -135,6 +141,11 @@ async function serveAuth(
     case "signInWithOtp": {
       if (typeof params.email !== "string") return fail({ code: ErrorCode.InvalidParams, message: "signInWithOtp needs an email" });
       const origin = new URL(request.url).origin;
+      const isPlainRemote = origin.startsWith("http:") && !isLocalOrigin(origin);
+      if (isPlainRemote) {
+        const message = "the session cookies need https. For wrangler dev, add --local-protocol https, or open localhost.";
+        return fail({ code: ErrorCode.InvalidRequest, message });
+      }
       const next = typeof params.next === "string" ? safePath(params.next, origin) : undefined;
       // A browser that asks for a second email keeps its nonce, so the link
       // of each email works.

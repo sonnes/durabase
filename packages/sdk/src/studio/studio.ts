@@ -22,7 +22,7 @@ import { MAX_BODY, readJson } from "../body";
 import { SERVICE } from "../caller";
 import type { DatabaseRpc, Described } from "../database";
 import { filesEnv, list as listFiles, remove as removeFiles, type FilesBindings } from "../files/ops";
-import { create, remove } from "../create";
+import { create, createListed, remove } from "../create";
 import type { FilesDO } from "../files/files";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "../names";
 import { ErrorCode, type RpcError, type RpcResponse } from "../protocol";
@@ -49,6 +49,9 @@ export interface StudioOptions {
   // The names of the bindings. The defaults are DB, MAILBOX, AUTH, FILES and
   // FILES_BUCKET.
   bindings?: Partial<Record<Scheme, string>> & FilesBindings;
+  // The databases, realms and mailboxes that studio() creates on the first
+  // request of each isolate, such as ["db://shop", "auth://main"].
+  create?: readonly string[];
 }
 
 const ADMIN_GROUP = "admin";
@@ -59,6 +62,7 @@ type Answer = { result: unknown } | { error: RpcError };
 type Params = Record<string, unknown>;
 
 export async function studio(request: Request, env: unknown, options: StudioOptions = {}): Promise<Response | undefined> {
+  await createListed(env as object, options.create, { bindings: options.bindings });
   const base = (options.path ?? "/_durabase").replace(/\/$/, "");
   const url = new URL(request.url);
   if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return undefined;

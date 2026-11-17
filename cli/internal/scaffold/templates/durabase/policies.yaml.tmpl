@@ -1,0 +1,14 @@
+# The rules for a caller over HTTP. Code with a binding skips them.
+
+# A user reads only their own notes. The function add_note writes them.
+db://*/notes:
+  select: { owner_email: { eq: $auth.email } }
+{{- if .Files}}
+
+# Each visitor can download a file of the public bucket media. Only a user in
+# the group staff can upload, change or delete a file.
+files://media/*:
+  insert: { $auth.groups: { has: staff } }
+  update: { $auth.groups: { has: staff } }
+  delete: { $auth.groups: { has: staff } }
+{{- end}}

@@ -1,0 +1,22 @@
+import { createFn, DurabaseError, ErrorCode } from "@durabaseio/sdk";
+import type { Tables } from "../durabase.gen";
+
+const fn = createFn<Tables>();
+
+// Adds a note for the user who signed in. A browser calls it with
+// db.rpc("add_note", { text }).
+export const add_note = fn.public((tx, a: { text: string }) => {
+  if (tx.auth.role !== "authenticated") {
+    throw new DurabaseError(ErrorCode.Forbidden, "sign in first");
+  }
+  const id = crypto.randomUUID();
+  tx.from("notes")
+    .insert({
+      id,
+      owner_email: tx.auth.email,
+      text: a.text,
+      created_at: Date.now(),
+    })
+    .run();
+  return { id };
+});
