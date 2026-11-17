@@ -18,7 +18,7 @@ import (
 
 // Policy is one rule of one action on a table or a column.
 type Policy struct {
-	URI    string // db://shop/orders, or db://shop/orders#customer
+	URI    string // drb://shop/orders, or drb://shop/orders#customer
 	Action string // select, insert, update or delete
 	Rule   string // the rule, as JSON with sorted keys
 }
@@ -51,8 +51,8 @@ var vars = []string{
 	"$now",
 }
 
-// pattern matches db://<namespace or *>/<table>[#column].
-var pattern = regexp.MustCompile(`^db://([a-z0-9][a-z0-9_.-]*|\*)/([A-Za-z_][A-Za-z0-9_]*)(?:#([A-Za-z_][A-Za-z0-9_]*))?$`)
+// pattern matches drb://<namespace or *>/<table>[#column].
+var pattern = regexp.MustCompile(`^drb://([a-z0-9][a-z0-9_.-]*|\*)/([A-Za-z_][A-Za-z0-9_]*)(?:#([A-Za-z_][A-Za-z0-9_]*))?$`)
 
 // filesPattern matches files://<bucket>, files://<bucket>/<prefix>* and
 // files://<bucket>/<name>.
@@ -85,7 +85,7 @@ var folderKey = regexp.MustCompile(`^files://[^/]+/(.*/)?$`)
 
 var errFolderKey = errors.New(`the key ends in "/". Use "*" for each file, such as files://media/avatars/*`)
 
-const keyHelp = "the key must be a table, such as db://shop/orders, or files, such as files://media/avatars/*"
+const keyHelp = "the key must be a table, such as drb://shop/orders, or files, such as files://media/avatars/*"
 
 // Load reads the policies file at path. A project with no file has no
 // policies.

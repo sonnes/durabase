@@ -1,6 +1,6 @@
 // Serves the durabase routes of a Worker. Each URI has one route:
 //
-//   POST /db/<namespace>          the Database DO, as JSON-RPC 2.0
+//   POST /drb/<namespace>          the Database DO, as JSON-RPC 2.0
 //   POST /auth/<realm>            sign-in, sign-out and the current user
 //   GET  /auth/<realm>/callback   the link of the sign-in email
 //   /files/<bucket>/<name>        downloads and uploads (files/serve.ts)
@@ -32,16 +32,11 @@ export interface ServeOptions {
   // The names of the bindings. The defaults are DB, MAILBOX, AUTH, FILES,
   // FILES_BUCKET and DURABASE_LIMIT.
   bindings?: {
-    db?: string;
+    drb?: string;
     auth?: string;
     // The Rate Limiting binding. With no such binding, serve() limits nothing.
     limit?: string;
   } & FilesBindings;
-  // The names of the Database DOs that /db serves: a list, or a function for
-  // names that the app makes, such as one name for each tenant. Each other
-  // name gets a 404. The default is no name, because a call to a new name
-  // creates a Durable Object.
-  databases?: readonly string[] | ((name: string) => boolean);
   // The largest JSON-RPC body, in bytes. The default is 1,000,000. An upload
   // has the limit of its bucket.
   maxBody?: number;
@@ -83,10 +78,8 @@ export async function serve(request: Request, env: unknown, options: ServeOption
       return serveAuth(request, route, realm, secret, authDO, maxBody);
     case "files":
       return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO), maxBody);
-    case "db": {
+    case "drb": {
       if (route.path.length > 0) return undefined;
-      const known = typeof options.databases === "function" ? options.databases(route.authority) : (options.databases ?? []).includes(route.authority);
-      if (!known) return rpcError(null, ErrorCode.InvalidRequest, `unknown database: ${route.authority}`, 404);
       if (request.method !== "POST") return rpcError(null, ErrorCode.InvalidRequest, "use POST with a JSON-RPC 2.0 body", 405);
       const body = await readJson(request, maxBody);
       if (!body.ok) return rpcError(null, body.error.code, body.error.message, body.status);
@@ -94,12 +87,16 @@ export async function serve(request: Request, env: unknown, options: ServeOption
         return rpcError(null, ErrorCode.InvalidRequest, `a batch has ${MAX_BATCH} calls at most`);
       }
       const session = await authenticate(request, secret, authDO);
-      const name = options.bindings?.db ?? BINDINGS.db;
+      const name = options.bindings?.drb ?? BINDINGS.drb;
       const ns = binding<DurableObjectNamespace>(e, name);
       const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
       const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
       const result = await stub.rpcAs(body.value, session.auth);
-      return withCookies(result === undefined ? new Response(null, { status: 204 }) : Response.json(result), session.cookies);
+      if (result === undefined) return withCookies(new Response(null, { status: 204 }), session.cookies);
+      // A namespace that nobody created answers each call with NotFound.
+      const first = Array.isArray(result) ? result[0] : result;
+      const missing = first !== undefined && "error" in first && first.error.code === ErrorCode.NotFound;
+      return withCookies(Response.json(result, { status: missing ? 404 : 200 }), session.cookies);
     }
   }
 }

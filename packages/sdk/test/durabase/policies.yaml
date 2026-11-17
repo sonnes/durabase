@@ -1,26 +1,26 @@
 # The policies of the test schema. Each test uses its own namespace, so each
 # key has "*" for the namespace.
 
-db://*/orders:
+drb://*/orders:
   select: { customer_email: { eq: $auth.email } }
   insert: { customer_email: { eq: $auth.email } }
   update: { customer_email: { eq: $auth.email } }
 
-db://*/orders#customer:
+drb://*/orders#customer:
   select: false
 
-db://*/order_items:
+drb://*/order_items:
   select:
     orders:
       id: { eq: $row.order_id }
       customer_email: { eq: $auth.email }
 
-db://*/counters:
+drb://*/counters:
   select:
     - { $auth.groups: { has: staff } }
     - { name: { eq: public } }
 
-db://*/tags:
+drb://*/tags:
   select: { $auth.email: { like: "%@staff.example" } }
   insert: { owner: { eq: $auth.email } }
   update: { owner: { eq: $auth.email } }

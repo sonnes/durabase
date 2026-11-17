@@ -1,12 +1,13 @@
 // The test Worker: the Database DO with the test schema and functions, the
-// Mailbox DO, the Auth DO, the Files DO, and the durabase routes of serve().
+// Mailbox DO, the Auth DO, the Files DO, the Management DO, and the durabase routes of serve().
 
-import { auth, database, files, mailbox, serve } from "../src";
+import { auth, database, files, mailbox, management, serve } from "../src";
 import { migrations, policies } from "./durabase.gen";
 import * as functions from "./functions";
 
 export const Database = database({ migrations, functions, policies });
 export const Mailbox = mailbox();
+export const Management = management();
 export const Auth = auth({ from: "orders@shop.example", site: "https://shop.example" });
 export const Files = files({
   buckets: {
@@ -16,11 +17,8 @@ export const Files = files({
   policies,
 });
 
-// The databases that the tests call over HTTP.
-const DATABASES = ["http", "session", "client-test"];
-
 export default {
   async fetch(request: Request, env: Cloudflare.Env) {
-    return (await serve(request, env, { databases: DATABASES })) ?? new Response("not found", { status: 404 });
+    return (await serve(request, env)) ?? new Response("not found", { status: 404 });
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

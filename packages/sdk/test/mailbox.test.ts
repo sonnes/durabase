@@ -2,12 +2,13 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { createClient, receiveEmail, type Mailbox, type MailboxDO } from "../src";
+import { created } from "./create";
 
 type Client = ReturnType<typeof createClient<Mailbox>>;
 
 // Each test gets its own mailbox, so the tests do not share messages.
-function freshMailbox(): { address: string; mail: Client; stub: DurableObjectStub<MailboxDO> } {
-  const address = `${crypto.randomUUID().slice(0, 8)}@example.com`;
+async function freshMailbox(): Promise<{ address: string; mail: Client; stub: DurableObjectStub<MailboxDO> }> {
+  const address = await created(env.MAILBOX, "mail", `${crypto.randomUUID().slice(0, 8)}@example.com`);
   return {
     address,
     mail: createClient<Mailbox>(env.MAILBOX, { name: address }),
@@ -99,7 +100,7 @@ function inbound(raw: string, to: string, from = "asha@example.com") {
 
 describe("send", () => {
   it("queues the message in the outbox and sets the alarm", async () => {
-    const { mail, stub } = freshMailbox();
+    const { mail, stub } = await freshMailbox();
 
     const { data, error } = await mail.rpc("send", { to: "asha@example.com", subject: "Paid: LP-1004", text: "Thanks" });
 
@@ -110,7 +111,7 @@ describe("send", () => {
   });
 
   it("queues one message for two sends with the same key", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const input = { to: "asha@example.com", subject: "Paid: LP-1004", text: "Thanks", key: "paid:LP-1004" };
 
     const first = await mail.rpc("send", input);
@@ -122,20 +123,20 @@ describe("send", () => {
   });
 
   it("refuses more than 50 recipients", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const to = Array.from({ length: 51 }, (_, i) => `a${i}@example.com`);
     const { error } = await mail.rpc("send", { to, subject: "Hi", text: "Hi" });
     expect(error?.code).toBe(-32602);
   });
 
   it("refuses a message with no text and no HTML", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const { error } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi" });
     expect(error?.code).toBe(-32602);
   });
 
   it("refuses a header that Email Service does not accept", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     for (const name of ["Message-ID", "In-Reply-To", "Received", "X-"]) {
       const { error } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi", headers: { [name]: "v" } });
       expect(error?.code, name).toBe(-32602);
@@ -145,7 +146,7 @@ describe("send", () => {
 
 describe("the alarm", () => {
   it("sends each due message from the address of the mailbox, and moves it to sent", async () => {
-    const { address, mail, stub } = freshMailbox();
+    const { address, mail, stub } = await freshMailbox();
     const { data } = await mail.rpc("send", {
       to: ["asha@example.com"],
       subject: "Paid: LP-1004",
@@ -174,7 +175,7 @@ describe("the alarm", () => {
   });
 
   it("keeps a failed send in the outbox, with the error, and tries it later", async () => {
-    const { mail, stub } = freshMailbox();
+    const { mail, stub } = await freshMailbox();
     const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
     const before = Date.now();
 
@@ -187,7 +188,7 @@ describe("the alarm", () => {
   });
 
   it("moves a message to failed after 12 tries", async () => {
-    const { mail, stub } = freshMailbox();
+    const { mail, stub } = await freshMailbox();
     const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
     await runInDurableObject(stub, (_i, state) => {
       state.storage.sql.exec("UPDATE messages SET attempts = 11 WHERE id = ?", data!.id);
@@ -199,7 +200,7 @@ describe("the alarm", () => {
   });
 
   it("refuses a line break in the subject, in a name and in a header", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const base = { to: "asha@example.com", subject: "Hi", text: "Hi" };
     const bad = [
       { ...base, subject: "Hi\r\nBcc: eve@evil.example" },
@@ -217,7 +218,7 @@ describe("the alarm", () => {
   });
 
   it("takes the line breaks out of the subject of a reply", async () => {
-    const { address, mail } = freshMailbox();
+    const { address, mail } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "=?utf-8?B?SGkNCkJjYzogZXZlQGV2aWwuZXhhbXBsZQ==?=", messageId: "<in-8@mail.example>" });
     await receiveEmail(inbound(raw, address), env.MAILBOX, { addresses: [address] });
     const { data: inbox } = await mail.from("messages").select("id").eq("folder", "inbox");
@@ -229,7 +230,7 @@ describe("the alarm", () => {
   });
 
   it("sends the list headers of a message", async () => {
-    const { mail, stub } = freshMailbox();
+    const { mail, stub } = await freshMailbox();
     const headers = {
       "List-Unsubscribe": "<https://example.com/leave?e=asha%40example.com&s=abc>",
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
@@ -243,7 +244,7 @@ describe("the alarm", () => {
   });
 
   it("moves a message to failed at once after a permanent error", async () => {
-    const { mail, stub } = freshMailbox();
+    const { mail, stub } = await freshMailbox();
     const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
 
     await runAlarm(stub, "E_RECIPIENT_SUPPRESSED");
@@ -253,7 +254,7 @@ describe("the alarm", () => {
   });
 
   it("sends nothing before the due time", async () => {
-    const { mail, stub } = freshMailbox();
+    const { mail, stub } = await freshMailbox();
     const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
     await runInDurableObject(stub, (_i, state) => {
       state.storage.sql.exec("UPDATE messages SET due_at = ? WHERE id = ?", Date.now() + 60_000, data!.id);
@@ -265,7 +266,7 @@ describe("the alarm", () => {
 
 describe("rows", () => {
   it("accepts select, and refuses a write that is not a function", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
 
     const { error } = await mail.from("messages").update({ folder: "sent" }).eq("id", data!.id);
@@ -277,7 +278,7 @@ describe("rows", () => {
 
 describe("receiveEmail", () => {
   it("keeps an inbound message in the inbox, and its raw message and attachments in R2", async () => {
-    const { address, mail } = freshMailbox();
+    const { address, mail } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "Missing roof piece", messageId: "<in-1@mail.example>", attachment: true });
 
     await receiveEmail(inbound(raw, address), env.MAILBOX, { addresses: [address] });
@@ -303,7 +304,7 @@ describe("receiveEmail", () => {
   });
 
   it("keeps the address of the SMTP envelope next to the address of the From header", async () => {
-    const { address, mail } = freshMailbox();
+    const { address, mail } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "Hi", messageId: "<in-9@mail.example>" });
 
     await receiveEmail(inbound(raw, address, "Bounce@Mailer.Example"), env.MAILBOX, { addresses: [address] });
@@ -321,7 +322,7 @@ describe("receiveEmail", () => {
   });
 
   it("keeps one copy of a message that arrives two times", async () => {
-    const { address, mail } = freshMailbox();
+    const { address, mail } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "Hi", messageId: "<dup@mail.example>" });
 
     await receiveEmail(inbound(raw, address), env.MAILBOX, { addresses: [address] });
@@ -332,7 +333,7 @@ describe("receiveEmail", () => {
   });
 
   it("puts an answer to a sent message in the thread of that message", async () => {
-    const { address, mail, stub } = freshMailbox();
+    const { address, mail, stub } = await freshMailbox();
     const { data: out } = await mail.rpc("send", { to: "asha@example.com", subject: "Paid: LP-1004", text: "Thanks" });
     await runAlarm(stub);
 
@@ -346,7 +347,7 @@ describe("receiveEmail", () => {
 
 describe("reply", () => {
   it("answers an inbound message in its thread", async () => {
-    const { address, mail, stub } = freshMailbox();
+    const { address, mail, stub } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "Missing roof piece", messageId: "<in-3@mail.example>" });
     await receiveEmail(inbound(raw, address), env.MAILBOX, { addresses: [address] });
     const { data: parent } = await mail.from("messages").select("id", "thread_id").eq("folder", "inbox").single();
@@ -370,7 +371,7 @@ describe("reply", () => {
   });
 
   it("keeps one Re: in the subject", async () => {
-    const { address, mail } = freshMailbox();
+    const { address, mail } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "RE: Hi", messageId: "<in-4@mail.example>" });
     await receiveEmail(inbound(raw, address), env.MAILBOX, { addresses: [address] });
     const { data: parent } = await mail.from("messages").select("id").eq("folder", "inbox").single();
@@ -381,7 +382,7 @@ describe("reply", () => {
   });
 
   it("refuses a reply to a message that the mailbox does not have", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const { error } = await mail.rpc("reply", { id: "none", text: "Hi" });
     expect(error?.code).toBe(-32003);
   });
@@ -389,7 +390,7 @@ describe("reply", () => {
 
 describe("mark_read and move", () => {
   it("marks a message read, and moves it to trash and back", async () => {
-    const { address, mail } = freshMailbox();
+    const { address, mail } = await freshMailbox();
     const raw = rawEmail({ from: "asha@example.com", to: address, subject: "Hi", messageId: "<in-5@mail.example>" });
     await receiveEmail(inbound(raw, address), env.MAILBOX, { addresses: [address] });
     const { data: m } = await mail.from("messages").select("id").eq("folder", "inbox").single();
@@ -403,7 +404,7 @@ describe("mark_read and move", () => {
   });
 
   it("refuses to move a message in the outbox", async () => {
-    const { mail } = freshMailbox();
+    const { mail } = await freshMailbox();
     const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
     const { error } = await mail.rpc("move", { id: data!.id, folder: "trash" });
     expect(error?.code).toBe(-32003);

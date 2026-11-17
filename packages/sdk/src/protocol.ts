@@ -17,6 +17,8 @@ export const ErrorCode = {
   Forbidden: -32005,
   // The caller sent too many requests.
   RateLimited: -32006,
+  // Nobody created the namespace of the call.
+  NotFound: -32007,
   InternalError: -32603,
 } as const;
 

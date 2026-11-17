@@ -131,7 +131,7 @@ export const Database = database({ migrations, functions });
 import { createClient } from "@durabaseio/sdk";
 import type { Database } from "./durabase.gen";
 
-const db = createClient<Database>("db://shop", { env });
+const db = createClient<Database>("drb://shop", { env });
 
 const { data, error } = await db
   .from("orders")
@@ -154,16 +154,16 @@ const [order, items] = await db.batch([
 ]);
 ```
 
-The first argument of the client is a URI. The scheme names the Durable Object, and the name after `//` is the name of the object: `db://shop` is the Database DO with the name `shop`.
+The first argument of the client is a URI. The scheme names the Durable Object, and the name after `//` is the name of the object: `drb://shop` is the Database DO with the name `shop`.
 
 | Target | Use |
 |---|---|
-| `createClient("db://shop", { env })` | In a Worker. The call goes over Workers RPC to the binding `DB`. The caller is the service role, and the policies do not apply. |
-| `createClient("db://shop")` | In a browser. The call goes to `POST /db/shop` on the site, with the session cookie. The policies apply. |
+| `createClient("drb://shop", { env })` | In a Worker. The call goes over Workers RPC to the binding `DB`. The caller is the service role, and the policies do not apply. |
+| `createClient("drb://shop")` | In a browser. The call goes to `POST /drb/shop` on the site, with the session cookie. The policies apply. |
 | `createClient(env.DB, { name })` | In a Worker, with a namespace. The default name is `db`. |
 | `createClient({ fetcher, url })` | Through a service binding. |
 
-The scheme `mail` uses the binding `MAILBOX`, and `files` uses `FILES` and `FILES_BUCKET`. `createClient("db://shop", { env, binding })` changes the binding. A `mail://` client needs `env`, because `serve()` has no route for a mailbox.
+The scheme `mail` uses the binding `MAILBOX`, and `files` uses `FILES` and `FILES_BUCKET`. `createClient("drb://shop", { env, binding })` changes the binding. A `mail://` client needs `env`, because `serve()` has no route for a mailbox.
 
 ## Serve the Routes over HTTP
 
@@ -183,7 +183,7 @@ export default {
 
 | Route | URI | Does |
 |---|---|---|
-| `POST /db/<name>` | `db://<name>` | Row calls and functions, as JSON-RPC 2.0 |
+| `POST /drb/<name>` | `drb://<name>` | Row calls and functions, as JSON-RPC 2.0 |
 | `POST /auth/main` | `auth://main` | `signInWithOtp`, `verifyOtp`, `getUser` and `signOut` |
 | `GET /auth/main/callback` | | The link of the sign-in email |
 | `GET`, `PUT /files/<bucket>/<name>` | `files://<bucket>/<name>` | A download and an upload |
@@ -195,9 +195,9 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 
 | Option | Default | Use |
 |---|---|---|
-| `databases` | No database | The names that `/db/<name>` serves: a list, or a function such as `(name) => name.startsWith("tenant-")`. Each other name gets a 404. |
+| `databases` | No database | The names that `/drb/<name>` serves: a list, or a function such as `(name) => name.startsWith("tenant-")`. Each other name gets a 404. |
 | `maxBody` | `1000000` | The largest JSON-RPC body, in bytes. A larger body gets a 413. An upload has the `maxSize` of its bucket. |
-| `bindings` | `DB`, `AUTH`, `FILES`, `FILES_BUCKET`, `DURABASE_LIMIT` | The names of the bindings: `db`, `auth`, `files`, `filesBucket` and `limit`. |
+| `bindings` | `DB`, `AUTH`, `FILES`, `FILES_BUCKET`, `DURABASE_LIMIT` | The names of the bindings: `drb`, `auth`, `files`, `filesBucket` and `limit`. |
 | `realm` | `main` | The name of the Auth DO. |
 | `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
 | `locationHint` | | Where Cloudflare creates a Database DO, on the first call. |
@@ -236,7 +236,7 @@ if (refused) return refused;
 A customer signs in with a link or a 6-digit code from one email. The Mailbox DO of the `from` address sends the email.
 
 ```ts
-const db = createClient<Database>("db://shop");
+const db = createClient<Database>("drb://shop");
 
 await db.auth.signInWithOtp({ email: "asha@example.com", next: "/orders" });
 const { data: user, error } = await db.auth.verifyOtp({ email: "asha@example.com", code: "482913" });
@@ -288,19 +288,19 @@ type Auth =
 Write the policies in `durabase/policies.yaml`. Each key is the URI of a table, a column or a group of files. Each value gives a rule for `select`, `insert`, `update` or `delete`:
 
 ```yaml
-db://shop/orders:
+drb://shop/orders:
   select: { customer_email: { eq: $auth.email } }
 
-db://shop/orders#customer:          # a column
+drb://shop/orders#customer:          # a column
   select: false
 
-db://shop/order_items:
+drb://shop/order_items:
   select:
     orders:                         # one row of orders must match
       id: { eq: $row.order_id }
       customer_email: { eq: $auth.email }
 
-db://*/products:                    # each namespace
+drb://*/products:                    # each namespace
   select: true
 
 files://media/avatars/*:

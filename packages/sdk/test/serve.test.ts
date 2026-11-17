@@ -29,7 +29,7 @@ describe("the rate limit", () => {
   it("answers 429 after the limit of one address and one route", async () => {
     const ip = "203.0.113.7";
     const post = (address: string) =>
-      SELF.fetch(`${ORIGIN}/db/http`, { method: "POST", headers: { "cf-connecting-ip": address }, body: JSON.stringify(call("fn.whoami")) });
+      SELF.fetch(`${ORIGIN}/drb/http`, { method: "POST", headers: { "cf-connecting-ip": address }, body: JSON.stringify(call("fn.whoami")) });
 
     const answers = await Promise.all(Array.from({ length: LIMIT + 1 }, () => post(ip)));
     const refused = answers.filter((r) => r.status === 429);
@@ -49,13 +49,13 @@ describe("the rate limit", () => {
     const limiter = fakeLimiter();
     const e = { ...env, DURABASE_LIMIT: limiter };
     const headers = { "cf-connecting-ip": "203.0.113.9" };
-    await serve(new Request(`${ORIGIN}/db/http`, { method: "POST", headers, body: "{}" }), e, { databases: ["http"] });
+    await serve(new Request(`${ORIGIN}/drb/http`, { method: "POST", headers, body: "{}" }), e);
     await serve(new Request(`${ORIGIN}/auth/main`, { method: "POST", headers, body: "{}" }), e);
     await serve(new Request(`${ORIGIN}/auth/main/callback?token=x`, { headers }), e);
     await serve(new Request(`${ORIGIN}/files/media/avatars/x.txt`, { headers }), e);
     await serve(new Request(`${ORIGIN}/files/media`, { method: "POST", body: "{}" }), e);
     expect(limiter.keys).toEqual([
-      "203.0.113.9 db/http",
+      "203.0.113.9 drb/http",
       "203.0.113.9 auth/main",
       "203.0.113.9 auth/main",
       "203.0.113.9 files/media",
@@ -64,28 +64,28 @@ describe("the rate limit", () => {
   });
 
   it("refuses before a call to a Durable Object", async () => {
-    const limiter = fakeLimiter(["unknown db/http", "unknown auth/main", "unknown files/media"]);
+    const limiter = fakeLimiter(["unknown drb/http", "unknown auth/main", "unknown files/media"]);
     // With no binding of a Durable Object, a call to one throws.
     const e = { DURABASE_AUTH_SECRET: env.DURABASE_AUTH_SECRET, DURABASE_LIMIT: limiter };
     const requests = [
-      new Request(`${ORIGIN}/db/http`, { method: "POST", body: "{}" }),
+      new Request(`${ORIGIN}/drb/http`, { method: "POST", body: "{}" }),
       new Request(`${ORIGIN}/auth/main`, { method: "POST", body: "{}" }),
       new Request(`${ORIGIN}/auth/main/callback?token=x`),
       new Request(`${ORIGIN}/files/media/avatars/x.txt`),
     ];
     for (const request of requests) {
-      const res = await serve(request, e, { databases: ["http"] });
+      const res = await serve(request, e);
       expect(res?.status).toBe(429);
     }
   });
 
   it("uses the binding of the options, and limits nothing with no binding", async () => {
-    const limiter = fakeLimiter(["unknown db/http"]);
-    const request = () => new Request(`${ORIGIN}/db/http`, { method: "POST", body: JSON.stringify(call("fn.whoami")) });
+    const limiter = fakeLimiter(["unknown drb/http"]);
+    const request = () => new Request(`${ORIGIN}/drb/http`, { method: "POST", body: JSON.stringify(call("fn.whoami")) });
     const { DURABASE_LIMIT: _, ...rest } = env;
-    const named = await serve(request(), { ...rest, MY_LIMIT: limiter }, { databases: ["http"], bindings: { limit: "MY_LIMIT" } });
+    const named = await serve(request(), { ...rest, MY_LIMIT: limiter }, { bindings: { limit: "MY_LIMIT" } });
     expect(named?.status).toBe(429);
-    const none = await serve(request(), rest, { databases: ["http"] });
+    const none = await serve(request(), rest);
     expect(none?.status).toBe(200);
   });
 
@@ -103,28 +103,9 @@ describe("the rate limit", () => {
   });
 });
 
-describe("the databases of serve()", () => {
-  const post = (name: string) => SELF.fetch(`${ORIGIN}/db/${name}`, { method: "POST", body: JSON.stringify(call("fn.whoami")) });
-
-  it("answers 404 for a database that is not in the list", async () => {
-    const res = await post(crypto.randomUUID());
-    expect(res.status).toBe(404);
-    expect(await res.json()).toMatchObject({ error: { code: -32600, message: expect.stringMatching(/^unknown database: /) } });
-    expect((await post("http")).status).toBe(200);
-  });
-
-  it("serves no database with no list, and accepts a function as the list", async () => {
-    const request = (name: string) => new Request(`${ORIGIN}/db/${name}`, { method: "POST", body: JSON.stringify(call("fn.whoami")) });
-    expect((await serve(request("http"), env))?.status).toBe(404);
-    const tenants = { databases: (name: string) => name.startsWith("tenant-") };
-    expect((await serve(request("tenant-1"), env, tenants))?.status).toBe(200);
-    expect((await serve(request("http"), env, tenants))?.status).toBe(404);
-  });
-});
-
 describe("the size of a request", () => {
   it("refuses a body over 1 MB, from the Content-Length header", async () => {
-    for (const path of ["/db/http", "/auth/main", "/files/media"]) {
+    for (const path of ["/drb/http", "/auth/main", "/files/media"]) {
       const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "POST", headers: { origin: ORIGIN }, body: `"${"x".repeat(1_000_000)}"` });
       expect(res.status).toBe(413);
       expect(await res.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "the body is larger than 1000000 bytes" } });
@@ -140,16 +121,16 @@ describe("the size of a request", () => {
           c.close();
         },
       });
-    const request = () => new Request(`${ORIGIN}/db/http`, { method: "POST", body: body(), duplex: "half" } as RequestInit);
+    const request = () => new Request(`${ORIGIN}/drb/http`, { method: "POST", body: body(), duplex: "half" } as RequestInit);
     expect(request().headers.has("content-length")).toBe(false);
-    const big = await serve(request(), env, { databases: ["http"], maxBody: 100 });
+    const big = await serve(request(), env, { maxBody: 100 });
     expect(big?.status).toBe(413);
-    const ok = await serve(request(), env, { databases: ["http"], maxBody: 500 });
+    const ok = await serve(request(), env, { maxBody: 500 });
     expect(ok?.status).toBe(200);
   });
 
   it("refuses a batch of more than 100 calls", async () => {
-    const batch = (n: number) => SELF.fetch(`${ORIGIN}/db/http`, { method: "POST", body: JSON.stringify(Array.from({ length: n }, () => call("fn.whoami"))) });
+    const batch = (n: number) => SELF.fetch(`${ORIGIN}/drb/http`, { method: "POST", body: JSON.stringify(Array.from({ length: n }, () => call("fn.whoami"))) });
     const big = await batch(101);
     expect(await big.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "a batch has 100 calls at most" } });
     expect(await (await batch(100)).json()).toHaveLength(100);
@@ -158,14 +139,14 @@ describe("the size of a request", () => {
 
 describe("the secret", () => {
   it("must have 32 characters or more", async () => {
-    const request = new Request(`${ORIGIN}/db/http`, { method: "POST", body: JSON.stringify(call("fn.whoami")) });
+    const request = new Request(`${ORIGIN}/drb/http`, { method: "POST", body: JSON.stringify(call("fn.whoami")) });
     const short = { ...env, DURABASE_AUTH_SECRET: "x".repeat(31) };
-    await expect(serve(request, short, { databases: ["http"] })).rejects.toThrow("the secret DURABASE_AUTH_SECRET must have 32 characters or more");
+    await expect(serve(request, short)).rejects.toThrow("the secret DURABASE_AUTH_SECRET must have 32 characters or more");
   });
 });
 
 describe("an error over HTTP", () => {
-  const post = (body: unknown) => SELF.fetch(`${ORIGIN}/db/http`, { method: "POST", body: JSON.stringify(body) });
+  const post = (body: unknown) => SELF.fetch(`${ORIGIN}/drb/http`, { method: "POST", body: JSON.stringify(body) });
 
   it("hides the message of an error that is not a DurabaseError", async () => {
     const res = await post(call("fn.public_fail"));

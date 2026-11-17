@@ -67,7 +67,7 @@ func TestGenWritesPolicies(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "schema", "orders.sql"), []byte(schemaSQL), 0o600))
 	require.NoError(t, run(ctx, []string{"db", "diff", "-f", "init", "-dir", dir}))
 
-	policy := "db://shop/orders:\n  select: { state: { eq: paid } }\nfiles://media/*:\n  select: true\n"
+	policy := "drb://shop/orders:\n  select: { state: { eq: paid } }\nfiles://media/*:\n  select: true\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "policies.yaml"), []byte(policy), 0o600))
 
 	// The policies go out with durabase gen, not in a migration.
@@ -78,15 +78,15 @@ func TestGenWritesPolicies(t *testing.T) {
 	require.NoError(t, run(ctx, []string{"gen", "-dir", dir, "-out", out}))
 	text, err := os.ReadFile(out)
 	require.NoError(t, err)
-	assert.Contains(t, string(text), `{ uri: "db://shop/orders", action: "select", rule: "{\"state\":{\"eq\":\"paid\"}}" },`)
+	assert.Contains(t, string(text), `{ uri: "drb://shop/orders", action: "select", rule: "{\"state\":{\"eq\":\"paid\"}}" },`)
 	assert.Contains(t, string(text), `{ uri: "files://media/*", action: "select", rule: "true" },`)
 
 	// A typo fails in the CLI.
-	bad := "db://shop/orders:\n  select: { stat: { eq: paid } }\n"
+	bad := "drb://shop/orders:\n  select: { stat: { eq: paid } }\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "policies.yaml"), []byte(bad), 0o600))
 	err = run(ctx, []string{"gen", "-dir", dir, "-out", out})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "policies.yaml:2: db://shop/orders select: orders has no column stat")
+	assert.Contains(t, err.Error(), "policies.yaml:2: drb://shop/orders select: orders has no column stat")
 }
 
 func TestRun(t *testing.T) {

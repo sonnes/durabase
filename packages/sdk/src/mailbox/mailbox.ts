@@ -7,6 +7,7 @@
 // functions, select only for the rows, an alarm that sends the outbox, and
 // receive() for inbound mail.
 
+import { notCreated } from "../namespace";
 import { database } from "../database";
 import * as functions from "./functions";
 import { migrations } from "./mailbox.gen";
@@ -24,7 +25,7 @@ export interface MailboxOptions {
 export function mailbox(options: MailboxOptions = {}) {
   const emailBinding = options.email ?? "EMAIL";
   const bucketBinding = options.bucket ?? "MAILBOX_FILES";
-  const Base = database({ migrations, functions, rows: "read" });
+  const Base = database({ migrations, functions, rows: "read", scheme: "mail" });
 
   return class Mailbox extends Base {
     // The DO name is the address. createClient() and receiveEmail() get the
@@ -38,12 +39,20 @@ export function mailbox(options: MailboxOptions = {}) {
     // send() and reply() only write a row. The alarm sends it.
     override async rpc(body: unknown) {
       const out = await super.rpc(body);
-      await scheduleAlarm(this.ctx.storage);
+      if (this.created) await scheduleAlarm(this.ctx.storage);
       return out;
     }
 
-    async receive(raw: ReadableStream, envelope: Envelope): Promise<void> {
+    // A mailbox that nobody created refuses the message. The error message
+    // comes back as a value, because Workers RPC drops the code of a thrown
+    // error.
+    async receive(raw: ReadableStream, envelope: Envelope): Promise<{ error?: string }> {
+      if (!this.created) {
+        await raw.cancel();
+        return { error: notCreated(`mail://${this.address}`).message };
+      }
       await receive(this.ctx.storage, this.binding<R2Bucket>(bucketBinding), this.address, raw, envelope);
+      return {};
     }
 
     // With no send_email binding, the outbox waits. The next send() sets

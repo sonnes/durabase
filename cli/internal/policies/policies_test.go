@@ -60,10 +60,10 @@ func TestParse(t *testing.T) {
 	}{
 		{
 			name: "a rule with a var",
-			yaml: "db://shop/orders:\n  select: { customer_email: { eq: $auth.email } }\n",
+			yaml: "drb://shop/orders:\n  select: { customer_email: { eq: $auth.email } }\n",
 			want: []Policy{
 				{
-					URI:    "db://shop/orders",
+					URI:    "drb://shop/orders",
 					Action: "select",
 					Rule:   `{"customer_email":{"eq":"$auth.email"}}`,
 				},
@@ -71,15 +71,15 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name: "a column and true",
-			yaml: "db://shop/orders#customer:\n  select: false\ndb://shop/products:\n  select: true\n",
+			yaml: "drb://shop/orders#customer:\n  select: false\ndrb://shop/products:\n  select: true\n",
 			want: []Policy{
 				{
-					URI:    "db://shop/orders#customer",
+					URI:    "drb://shop/orders#customer",
 					Action: "select",
 					Rule:   "false",
 				},
 				{
-					URI:    "db://shop/products",
+					URI:    "drb://shop/products",
 					Action: "select",
 					Rule:   "true",
 				},
@@ -87,10 +87,10 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name: "a table key with $row",
-			yaml: "db://shop/order_items:\n  select:\n    orders:\n      id: { eq: $row.order_id }\n      customer_email: { eq: $auth.email }\n",
+			yaml: "drb://shop/order_items:\n  select:\n    orders:\n      id: { eq: $row.order_id }\n      customer_email: { eq: $auth.email }\n",
 			want: []Policy{
 				{
-					URI:    "db://shop/order_items",
+					URI:    "drb://shop/order_items",
 					Action: "select",
 					Rule:   `{"orders":{"customer_email":{"eq":"$auth.email"},"id":{"eq":"$row.order_id"}}}`,
 				},
@@ -98,10 +98,10 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name: "a list, a var key and any namespace",
-			yaml: "db://*/orders:\n  update:\n    - { customer_email: { eq: $auth.email } }\n    - { $auth.groups: { has: staff } }\n",
+			yaml: "drb://*/orders:\n  update:\n    - { customer_email: { eq: $auth.email } }\n    - { $auth.groups: { has: staff } }\n",
 			want: []Policy{
 				{
-					URI:    "db://*/orders",
+					URI:    "drb://*/orders",
 					Action: "update",
 					Rule:   `[{"customer_email":{"eq":"$auth.email"}},{"$auth.groups":{"has":"staff"}}]`,
 				},
@@ -130,10 +130,10 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name: "like and in on a var",
-			yaml: "db://shop/products:\n  insert:\n    - { $auth.email: { like: \"%@littleplay.co\" } }\n    - { $auth.role: { in: [service, authenticated] } }\n",
+			yaml: "drb://shop/products:\n  insert:\n    - { $auth.email: { like: \"%@littleplay.co\" } }\n    - { $auth.role: { in: [service, authenticated] } }\n",
 			want: []Policy{
 				{
-					URI:    "db://shop/products",
+					URI:    "drb://shop/products",
 					Action: "insert",
 					Rule:   `[{"$auth.email":{"like":"%@littleplay.co"}},{"$auth.role":{"in":["service","authenticated"]}}]`,
 				},
@@ -141,10 +141,10 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name: "in with the groups of the caller",
-			yaml: "db://shop/orders:\n  select: { state: { in: $auth.groups } }\n",
+			yaml: "drb://shop/orders:\n  select: { state: { in: $auth.groups } }\n",
 			want: []Policy{
 				{
-					URI:    "db://shop/orders",
+					URI:    "drb://shop/orders",
 					Action: "select",
 					Rule:   `{"state":{"in":"$auth.groups"}}`,
 				},
@@ -173,63 +173,63 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{
 			name: "an unknown column",
-			yaml: "db://shop/orders:\n  select: { customer_mail: { eq: $auth.email } }\n",
-			want: "policies.yaml:2: db://shop/orders select: orders has no column customer_mail",
+			yaml: "drb://shop/orders:\n  select: { customer_mail: { eq: $auth.email } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: orders has no column customer_mail",
 		},
 		{
 			name: "an unknown table",
-			yaml: "db://shop/order:\n  select: true\n",
-			want: "policies.yaml:1: db://shop/order: no table order",
+			yaml: "drb://shop/order:\n  select: true\n",
+			want: "policies.yaml:1: drb://shop/order: no table order",
 		},
 		{
 			name: "an unknown column in the key",
-			yaml: "db://shop/orders#phone:\n  select: false\n",
-			want: "policies.yaml:1: db://shop/orders#phone: orders has no column phone",
+			yaml: "drb://shop/orders#phone:\n  select: false\n",
+			want: "policies.yaml:1: drb://shop/orders#phone: orders has no column phone",
 		},
 		{
 			name: "an unknown action",
-			yaml: "db://shop/orders:\n  read: true\n",
-			want: "policies.yaml:2: db://shop/orders read: the action must be select, insert, update or delete",
+			yaml: "drb://shop/orders:\n  read: true\n",
+			want: "policies.yaml:2: drb://shop/orders read: the action must be select, insert, update or delete",
 		},
 		{
 			name: "an unknown operator",
-			yaml: "db://shop/orders:\n  select: { state: { equals: paid } }\n",
-			want: "policies.yaml:2: db://shop/orders select: unknown operator equals",
+			yaml: "drb://shop/orders:\n  select: { state: { equals: paid } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: unknown operator equals",
 		},
 		{
 			name: "an unknown var",
-			yaml: "db://shop/orders:\n  select: { customer_email: { eq: $auth.mail } }\n",
-			want: "policies.yaml:2: db://shop/orders select: unknown var $auth.mail",
+			yaml: "drb://shop/orders:\n  select: { customer_email: { eq: $auth.mail } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: unknown var $auth.mail",
 		},
 		{
 			name: "$row outside a table key",
-			yaml: "db://shop/orders:\n  select: { id: { eq: $row.id } }\n",
-			want: "policies.yaml:2: db://shop/orders select: $row is only for a table key",
+			yaml: "drb://shop/orders:\n  select: { id: { eq: $row.id } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: $row is only for a table key",
 		},
 		{
 			name: "$row with a column of no table",
-			yaml: "db://shop/order_items:\n  select: { orders: { id: { eq: $row.order } } }\n",
-			want: "policies.yaml:2: db://shop/order_items select: order_items has no column order",
+			yaml: "drb://shop/order_items:\n  select: { orders: { id: { eq: $row.order } } }\n",
+			want: "policies.yaml:2: drb://shop/order_items select: order_items has no column order",
 		},
 		{
 			name: "has on a column",
-			yaml: "db://shop/orders:\n  select: { state: { has: paid } }\n",
-			want: "policies.yaml:2: db://shop/orders select: has is only for a list var, such as $auth.groups",
+			yaml: "drb://shop/orders:\n  select: { state: { has: paid } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: has is only for a list var, such as $auth.groups",
 		},
 		{
 			name: "a column rule that is not true or false",
-			yaml: "db://shop/orders#customer:\n  select: { state: { eq: paid } }\n",
-			want: "policies.yaml:2: db://shop/orders#customer select: the rule of a column must be true or false",
+			yaml: "drb://shop/orders#customer:\n  select: { state: { eq: paid } }\n",
+			want: "policies.yaml:2: drb://shop/orders#customer select: the rule of a column must be true or false",
 		},
 		{
 			name: "an unknown scheme",
 			yaml: "ftp://shop/orders:\n  select: true\n",
-			want: "policies.yaml:1: ftp://shop/orders: the key must be a table, such as db://shop/orders, or files, such as files://media/avatars/*",
+			want: "policies.yaml:1: ftp://shop/orders: the key must be a table, such as drb://shop/orders, or files, such as files://media/avatars/*",
 		},
 		{
 			name: "no table",
-			yaml: "db://shop:\n  select: true\n",
-			want: "policies.yaml:1: db://shop: the key must be a table, such as db://shop/orders, or files, such as files://media/avatars/*",
+			yaml: "drb://shop:\n  select: true\n",
+			want: "policies.yaml:1: drb://shop: the key must be a table, such as drb://shop/orders, or files, such as files://media/avatars/*",
 		},
 		{
 			name: "a files rule with a column that objects does not have",
@@ -244,42 +244,42 @@ func TestParseErrors(t *testing.T) {
 		{
 			name: "a star that is not at the end",
 			yaml: "files://media/*/x:\n  select: true\n",
-			want: "policies.yaml:1: files://media/*/x: the key must be a table, such as db://shop/orders, or files, such as files://media/avatars/*",
+			want: "policies.yaml:1: files://media/*/x: the key must be a table, such as drb://shop/orders, or files, such as files://media/avatars/*",
 		},
 		{
 			name: "eq on a list var",
-			yaml: "db://shop/orders:\n  select: { $auth.groups: { eq: staff } }\n",
-			want: "policies.yaml:2: db://shop/orders select: $auth.groups is a list. Use has, such as { has: staff }",
+			yaml: "drb://shop/orders:\n  select: { $auth.groups: { eq: staff } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: $auth.groups is a list. Use has, such as { has: staff }",
 		},
 		{
 			name: "has with a list",
-			yaml: "db://shop/orders:\n  select: { $auth.groups: { has: [staff] } }\n",
-			want: "policies.yaml:2: db://shop/orders select: has needs one value",
+			yaml: "drb://shop/orders:\n  select: { $auth.groups: { has: [staff] } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: has needs one value",
 		},
 		{
 			name: "$row in a list of in",
-			yaml: "db://shop/order_items:\n  select: { orders: { id: { in: [$row.order_id] } } }\n",
-			want: "policies.yaml:2: db://shop/order_items select: in needs a list of values, or $auth.groups",
+			yaml: "drb://shop/order_items:\n  select: { orders: { id: { in: [$row.order_id] } } }\n",
+			want: "policies.yaml:2: drb://shop/order_items select: in needs a list of values, or $auth.groups",
 		},
 		{
 			name: "in with one value",
-			yaml: "db://shop/orders:\n  select: { state: { in: paid } }\n",
-			want: "policies.yaml:2: db://shop/orders select: in needs a list of values, or $auth.groups",
+			yaml: "drb://shop/orders:\n  select: { state: { in: paid } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: in needs a list of values, or $auth.groups",
 		},
 		{
 			name: "eq with a list",
-			yaml: "db://shop/orders:\n  select: { state: { eq: [paid] } }\n",
-			want: "policies.yaml:2: db://shop/orders select: eq needs one value",
+			yaml: "drb://shop/orders:\n  select: { state: { eq: [paid] } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: eq needs one value",
 		},
 		{
 			name: "eq with a list var",
-			yaml: "db://shop/orders:\n  select: { state: { eq: $auth.groups } }\n",
-			want: "policies.yaml:2: db://shop/orders select: eq needs one value",
+			yaml: "drb://shop/orders:\n  select: { state: { eq: $auth.groups } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: eq needs one value",
 		},
 		{
 			name: "is with text",
-			yaml: "db://shop/orders:\n  select: { state: { is: paid } }\n",
-			want: "policies.yaml:2: db://shop/orders select: is needs null, true or false",
+			yaml: "drb://shop/orders:\n  select: { state: { is: paid } }\n",
+			want: "policies.yaml:2: drb://shop/orders select: is needs null, true or false",
 		},
 		{
 			name: "a files key that ends in a slash",

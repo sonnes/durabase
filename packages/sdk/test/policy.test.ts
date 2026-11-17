@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createClient, type Auth, type RpcResponse } from "../src";
+import { created } from "./create";
 import type { Database } from "./durabase.gen";
 
 // The policies come from test/durabase/policies.yaml.
@@ -12,8 +13,8 @@ const anon: Auth = { role: "anon" };
 
 // A namespace with two orders: one of asha and one of ravi.
 async function shop() {
-  const name = crypto.randomUUID();
-  const service = createClient<Database>(`db://${name}`, { env });
+  const name = await created(env.DB, "drb", crypto.randomUUID());
+  const service = createClient<Database>(`drb://${name}`, { env });
   await service.from("orders").insert([
     { id: "LP-1", amount_paise: 100, customer: "{}", customer_email: "asha@example.com" },
     { id: "LP-2", amount_paise: 200, customer: "{}", customer_email: "ravi@example.com" },
@@ -57,14 +58,14 @@ describe("select", () => {
   it("refuses a column that a policy closes, and leaves it out of *", async () => {
     const { call } = await shop();
     const r = await call(asha, "select", { table: "orders", columns: ["id", "customer"] });
-    expect(r.error).toEqual({ code: -32005, message: expect.stringMatching(/^no access to db:\/\/.+\/orders#customer$/) });
+    expect(r.error).toEqual({ code: -32005, message: expect.stringMatching(/^no access to drb:\/\/.+\/orders#customer$/) });
     const all = await call(asha, "select", { table: "orders" });
     expect(Object.keys(all.result!.rows![0]).sort()).toEqual(["amount_paise", "created_at", "customer_email", "id", "notes", "state"]);
   });
 
   it("refuses a filter or a sort on a closed column", async () => {
     const { call } = await shop();
-    const closed = { code: -32005, message: expect.stringMatching(/^no access to db:\/\/.+\/orders#customer$/) };
+    const closed = { code: -32005, message: expect.stringMatching(/^no access to drb:\/\/.+\/orders#customer$/) };
     const where = await call(asha, "select", { table: "orders", columns: ["id"], where: { customer: { like: "%{%" } } });
     expect(where.error).toEqual(closed);
     const order = await call(asha, "select", { table: "orders", columns: ["id"], order: [["customer", "asc"]] });
@@ -117,7 +118,7 @@ describe("writes", () => {
         { id: "LP-4", amount_paise: 1, customer: "{}", customer_email: "ravi@example.com" },
       ],
     });
-    expect(r.error).toMatchObject({ code: -32005, message: expect.stringMatching(/no access to insert db:\/\/.+\/orders$/) });
+    expect(r.error).toMatchObject({ code: -32005, message: expect.stringMatching(/no access to insert drb:\/\/.+\/orders$/) });
     const { data } = await service.from("orders").select("id").order("id");
     expect(data).toEqual([{ id: "LP-1" }, { id: "LP-2" }]);
   });
@@ -193,7 +194,7 @@ describe("writes", () => {
   it("refuses a write with no policy", async () => {
     const { call } = await shop();
     const r = await call(asha, "delete", { table: "orders", where: { id: { eq: "LP-1" } } });
-    expect(r.error).toEqual({ code: -32005, message: expect.stringMatching(/no access to delete db:\/\/.+\/orders$/) });
+    expect(r.error).toEqual({ code: -32005, message: expect.stringMatching(/no access to delete drb:\/\/.+\/orders$/) });
   });
 
   it("returns only the columns that the caller can read", async () => {
@@ -206,7 +207,7 @@ describe("writes", () => {
 
 describe("a batch", () => {
   it("rolls back the full batch when a policy refuses one call", async () => {
-    const name = crypto.randomUUID();
+    const name = await created(env.DB, "drb", crypto.randomUUID());
     const stub = env.DB.get(env.DB.idFromName(name)) as unknown as { rpcAs(body: unknown, auth: Auth): Promise<RpcResponse[]> };
     const out = await stub.rpcAs(
       [
@@ -216,7 +217,7 @@ describe("a batch", () => {
       asha,
     );
     expect(out[1]).toMatchObject({ error: { code: -32005 } });
-    const { data } = await createClient<Database>(`db://${name}`, { env }).from("orders").select("id");
+    const { data } = await createClient<Database>(`drb://${name}`, { env }).from("orders").select("id");
     expect(data).toEqual([]);
   });
 });

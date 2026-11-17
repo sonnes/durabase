@@ -4,15 +4,16 @@ import { describe, expect, it } from "vitest";
 import { createClient, migrate } from "../src";
 import type { Database } from "./durabase.gen";
 import { migrations } from "./durabase.gen";
+import { created } from "./create";
 
 // Each test gets its own Database DO, so the tests do not share rows.
-function freshDb() {
-  return createClient<Database>(env.DB, { name: crypto.randomUUID() });
+async function freshDb() {
+  return createClient<Database>(env.DB, { name: await created(env.DB, "drb", crypto.randomUUID()) });
 }
 
 const customer = { name: "Asha", phone: "99999 00000" };
 
-async function order(db: ReturnType<typeof freshDb>, n = 1) {
+async function order(db: Awaited<ReturnType<typeof freshDb>>, n = 1) {
   const { data, error } = await db.rpc("create_order", {
     amountPaise: 1000 * n,
     customer,
@@ -27,7 +28,7 @@ async function order(db: ReturnType<typeof freshDb>, n = 1) {
 
 describe("migrations", () => {
   it("applies each migration one time, in order", async () => {
-    const name = crypto.randomUUID();
+    const name = await created(env.DB, "drb", crypto.randomUUID());
     await createClient<Database>(env.DB, { name }).from("orders").select("id");
     const stub = env.DB.get(env.DB.idFromName(name));
     const rows = await runInDurableObject(stub, (_i, state) =>
@@ -57,7 +58,7 @@ describe("migrations", () => {
 
 describe("select", () => {
   it("reads the columns of each argument, with embedded rows", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const id = await order(db, 2);
     const { data, error, count } = await db
       .from("orders")
@@ -78,7 +79,7 @@ describe("select", () => {
   });
 
   it("embeds the parent row as one object", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const id = await order(db);
     const { data } = await db.from("order_items").select("title", { orders: ["state"] }).eq("product_id", "bricks").single();
     expect(data).toEqual({ title: "Bricks", orders: { state: "pending" } });
@@ -86,7 +87,7 @@ describe("select", () => {
   });
 
   it("filters, orders and limits", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     for (let n = 1; n <= 4; n++) await order(db, n);
     const { data } = await db
       .from("orders")
@@ -99,7 +100,7 @@ describe("select", () => {
   });
 
   it("refuses a name that is not in the schema", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const { data, error } = await db.from("orders").select("id", "stat" as "id");
     expect(data).toBeNull();
     expect(error).toMatchObject({ code: -32602, message: "unknown column: stat" });
@@ -109,7 +110,7 @@ describe("select", () => {
   });
 
   it("gives an error from single() for zero rows, and null from maybeSingle()", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const one = await db.from("orders").select("id").eq("id", "LP-0").single();
     expect(one.error).toMatchObject({ code: -32004 });
     const maybe = await db.from("orders").select("id").eq("id", "LP-0").maybeSingle();
@@ -119,7 +120,7 @@ describe("select", () => {
 
 describe("insert, update and delete", () => {
   it("inserts rows and returns the selected columns", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const { data, error } = await db
       .from("orders")
       .insert([
@@ -135,7 +136,7 @@ describe("insert, update and delete", () => {
   });
 
   it("inserts more rows than one statement can bind", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const rows = Array.from({ length: 120 }, (_, i) => ({ id: `R${i}`, amount_paise: i, customer: "{}" }));
     const { count, error } = await db.from("orders").insert(rows);
     expect(error).toBeNull();
@@ -143,7 +144,7 @@ describe("insert, update and delete", () => {
   });
 
   it("updates and deletes only the rows of the where", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const a = await order(db, 1);
     const b = await order(db, 2);
     const up = await db.from("orders").update({ state: "paid", notes: "ok" }).eq("id", a).select("id", "state", "notes");
@@ -158,7 +159,7 @@ describe("insert, update and delete", () => {
   });
 
   it("refuses an update or a delete with no where", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     await order(db);
     const up = await db.from("orders").update({ state: "paid" });
     expect(up.error).toMatchObject({ code: -32602, message: "where: an update needs a where" });
@@ -167,7 +168,7 @@ describe("insert, update and delete", () => {
   });
 
   it("gives the SQLite error of a broken constraint", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const { error } = await db.from("orders").insert({ id: "X", amount_paise: 1, customer: "{}", state: "lost" as "paid" });
     expect(error?.code).toBe(-32002);
     expect(error?.message).toMatch(/CHECK constraint failed/);
@@ -176,7 +177,7 @@ describe("insert, update and delete", () => {
 
 describe("functions", () => {
   it("runs a function in one transaction and returns its result", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const id = await order(db);
     const first = await db.rpc("pay_order", { eventId: "evt_1", orderId: id });
     const again = await db.rpc("pay_order", { eventId: "evt_1", orderId: id });
@@ -185,7 +186,7 @@ describe("functions", () => {
   });
 
   it("rolls back the writes of a function that throws", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const { error } = await db.rpc("fail_after_write", { id: "GONE" });
     expect(error).toMatchObject({ code: -32003, message: "stop", data: { function: "fail_after_write" } });
     const { data } = await db.from("orders").select("id").eq("id", "GONE");
@@ -193,7 +194,7 @@ describe("functions", () => {
   });
 
   it("refuses an async function and an unknown function", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     expect((await db.rpc("async_fn")).error).toMatchObject({ code: -32003 });
     expect((await db.rpc("notAFunction" as "async_fn")).error).toMatchObject({ code: -32601 });
   });
@@ -201,7 +202,7 @@ describe("functions", () => {
 
 describe("batches", () => {
   it("runs a batch in one transaction", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const [a, b] = await db.batch([
       db.from("orders").insert({ id: "A", amount_paise: 1, customer: "{}" }),
       db.from("orders").select("id"),
@@ -211,7 +212,7 @@ describe("batches", () => {
   });
 
   it("rolls back the full batch if one call fails", async () => {
-    const db = freshDb();
+    const db = await freshDb();
     const [a, b] = await db.batch([
       db.from("orders").insert({ id: "A", amount_paise: 1, customer: "{}" }),
       db.from("orders").insert({ id: "A", amount_paise: 1, customer: "{}" }),
@@ -223,12 +224,12 @@ describe("batches", () => {
   });
 });
 
-describe("the /db/<namespace> route", () => {
+describe("the /drb/<namespace> route", () => {
   const post = (body: unknown, init: RequestInit = {}) =>
-    SELF.fetch("https://test/db/http", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), ...init });
+    SELF.fetch("https://test/drb/http", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), ...init });
 
   it("gives anon no rows of a table with no policy", async () => {
-    await createClient<Database>("db://http", { env }).from("counters").insert({ name: "secret", value: 1 });
+    await createClient<Database>("drb://http", { env }).from("counters").insert({ name: "secret", value: 1 });
     const res = await post({ jsonrpc: "2.0", id: 1, method: "select", params: { table: "counters" } });
     expect(await res.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { rows: [], count: 0 } });
   });
@@ -238,7 +239,7 @@ describe("the /db/<namespace> route", () => {
     expect(await res.json()).toEqual({
       jsonrpc: "2.0",
       id: 1,
-      error: { code: -32005, message: "no access to insert db://http/counters" },
+      error: { code: -32005, message: "no access to insert drb://http/counters" },
     });
   });
 
@@ -254,20 +255,20 @@ describe("the /db/<namespace> route", () => {
     expect(await bad.json()).toMatchObject({ error: { code: -32700 } });
     const wrong = await post({ id: 1, method: "select" });
     expect(await wrong.json()).toMatchObject({ id: 1, error: { code: -32600 } });
-    const get = await SELF.fetch("https://test/db/http");
+    const get = await SELF.fetch("https://test/drb/http");
     expect(get.status).toBe(405);
   });
 
   it("answers 404 for a path that is not a durabase route", async () => {
-    expect((await SELF.fetch("https://test/db/http/orders", { method: "POST", body: "{}" })).status).toBe(404);
-    expect((await SELF.fetch("https://test/db/Not_A_Name!", { method: "POST", body: "{}" })).status).toBe(404);
+    expect((await SELF.fetch("https://test/drb/http/orders", { method: "POST", body: "{}" })).status).toBe(404);
+    expect((await SELF.fetch("https://test/drb/Not_A_Name!", { method: "POST", body: "{}" })).status).toBe(404);
     // serve() has no route for a Mailbox.
     expect((await SELF.fetch("https://test/mail/orders@shop.example", { method: "POST", body: "{}" })).status).toBe(404);
     expect((await SELF.fetch("https://test/other", { method: "POST", body: "{}" })).status).toBe(404);
   });
 
   it("works with the client and a URI", async () => {
-    const db = createClient<Database>("db://http", { origin: "https://test", fetch: (i, init) => SELF.fetch(i, init) });
+    const db = createClient<Database>("drb://http", { origin: "https://test", fetch: (i, init) => SELF.fetch(i, init) });
     const { data } = await db.rpc("whoami");
     expect(data).toEqual({ role: "anon" });
   });

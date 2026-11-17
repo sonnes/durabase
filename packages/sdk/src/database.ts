@@ -8,9 +8,11 @@ import { DurableObject } from "cloudflare:workers";
 import { SERVICE, type Auth } from "./caller";
 import { migrate, type Migration } from "./migrate";
 import { parsePolicies, Policies, type Policy } from "./policy";
-import { DurabaseError, ErrorCode, type RpcResponse } from "./protocol";
+import { DurabaseError, ErrorCode, type RpcError, type RpcResponse } from "./protocol";
 import { collectFunctions, handle, type Context, type Rows } from "./rpc";
 import { loadSchema, type Schema } from "./schema";
+import { initNamespace, notCreated, readFlag } from "./namespace";
+import type { Scheme } from "./uri";
 
 export interface DatabaseOptions {
   migrations: Migration[];
@@ -19,9 +21,15 @@ export interface DatabaseOptions {
   // "read" accepts select only, so each write goes through a function.
   // The default is "all".
   rows?: Rows;
-  // The policies of durabase.gen.ts. The DO uses the db:// policies, for the
+  // The policies of durabase.gen.ts. The DO uses the drb:// policies, for the
   // callers of serve(). With no policies, a caller over HTTP gets no rows.
   policies?: readonly Policy[];
+}
+
+// The SDK builds the Mailbox DO and the Auth DO on the Database DO. Each one
+// gives its scheme for the URI of the namespace.
+interface BaseOptions extends DatabaseOptions {
+  scheme?: Scheme;
 }
 
 export interface DatabaseRpc {
@@ -29,30 +37,72 @@ export interface DatabaseRpc {
   rpc(body: unknown): Promise<RpcResponse | RpcResponse[] | undefined>;
   // The call from serve(), for a caller over HTTP. The policies apply.
   rpcAs(body: unknown, auth: Auth): Promise<RpcResponse | RpcResponse[] | undefined>;
+  // Creates the namespace: writes the flag and runs the migrations. An error
+  // comes back as a value, because Workers RPC drops the code of a thrown
+  // error.
+  init(uri: string): Promise<Init>;
+  // Erases all data and the flag. The namespace then refuses calls, until
+  // init() creates it again.
+  erase(): Promise<void>;
 }
 
-export function database(options: DatabaseOptions) {
+export type Init = { created: boolean; error?: undefined } | { created?: undefined; error: RpcError };
+
+export function database(options: BaseOptions) {
   const functions = collectFunctions(options.functions);
+  const scheme = options.scheme ?? "drb";
 
   return class Database extends DurableObject implements DatabaseRpc {
     #schema!: Schema;
-    #policies: Policies = new Policies("db", []);
+    #policies: Policies = new Policies("drb", []);
     #migrationError?: DurabaseError;
+
+    #created = false;
 
     constructor(ctx: DurableObjectState, env: unknown) {
       super(ctx, env as never);
       ctx.blockConcurrencyWhile(async () => {
-        try {
-          this.#policies = parsePolicies(options.policies ?? [], "db");
-          migrate(ctx.storage, options.migrations);
-        } catch (error) {
-          this.#migrationError =
-            error instanceof DurabaseError
-              ? error
-              : new DurabaseError(ErrorCode.MigrationFailed, error instanceof Error ? error.message : String(error));
-        }
-        this.#schema = loadSchema(ctx.storage.sql);
+        this.#created = readFlag(ctx.storage);
+        if (this.#created) this.#open();
       });
+    }
+
+    // True after init() wrote the flag of the namespace.
+    get created(): boolean {
+      return this.#created;
+    }
+
+    async init(uri: string): Promise<Init> {
+      let created: boolean;
+      try {
+        created = await initNamespace(this.ctx.storage, this.ctx.id.name, uri);
+      } catch (error) {
+        if (error instanceof DurabaseError) return { error: error.toJSON() };
+        throw error;
+      }
+      this.#created = true;
+      if (created) this.#open();
+      return { created };
+    }
+
+    async erase(): Promise<void> {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      this.#created = false;
+    }
+
+    #open(): void {
+      this.#migrationError = undefined;
+      try {
+        this.#policies = parsePolicies(options.policies ?? [], "drb");
+        migrate(this.ctx.storage, options.migrations);
+      } catch (error) {
+        this.#migrationError =
+          error instanceof DurabaseError
+            ? error
+            : new DurabaseError(ErrorCode.MigrationFailed, error instanceof Error ? error.message : String(error));
+      }
+      this.#schema = loadSchema(this.ctx.storage.sql);
     }
 
     async rpc(body: unknown): Promise<RpcResponse | RpcResponse[] | undefined> {
@@ -67,7 +117,7 @@ export function database(options: DatabaseOptions) {
         env: this.env,
         name: this.ctx.id.name,
         rows: options.rows ?? "all",
-        migrationError: this.#migrationError,
+        migrationError: this.#created ? this.#migrationError : notCreated(`${scheme}://${this.ctx.id.name}`),
         auth,
         policies: this.#policies,
       };

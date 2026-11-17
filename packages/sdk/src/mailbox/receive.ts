@@ -35,7 +35,8 @@ export async function receiveEmail(
   }
   const id = namespace.idFromName(to);
   const stub = namespace.get(id, options.locationHint ? { locationHint: options.locationHint } : undefined);
-  await stub.receive(message.raw, { from: message.from, to, size: message.rawSize });
+  const out = await stub.receive(message.raw, { from: message.from, to, size: message.rawSize });
+  if (out.error) message.setReject(out.error);
 }
 
 // A SQLite value in a DO holds 2 MB at most. A longer text or HTML body stays

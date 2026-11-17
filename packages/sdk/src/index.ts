@@ -19,3 +19,16 @@ export { mailbox, type MailboxDO, type MailboxOptions } from "./mailbox/mailbox"
 export type { Address, ReplyInput, SendInput } from "./mailbox/functions";
 export type { Database as Mailbox, Tables as MailboxTables } from "./mailbox/mailbox.gen";
 export { receiveEmail, type Attachment, type Envelope, type ReceiveOptions } from "./mailbox/receive";
+export {
+  create,
+  management,
+  remove,
+  type Actor,
+  type Created,
+  type ListOptions,
+  type ManagementDO,
+  type ManagementError,
+  type ManagementOptions,
+  type Namespace,
+  type Removed,
+} from "./management/management";
