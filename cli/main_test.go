@@ -123,6 +123,49 @@ func TestDiffWritesTypes(t *testing.T) {
 	}
 }
 
+func TestDiffRefusesReservedNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		script  string
+		wantErr string
+	}{
+		{
+			name:   "plain tables",
+			script: schemaSQL,
+		},
+		{
+			name:    "a table named rpc",
+			script:  "create table rpc (id text primary key);",
+			wantErr: `the table name "rpc" is reserved: the REST routes use /db/<name>/rpc and /db/<name>/batch`,
+		},
+		{
+			name:    "a table named Batch",
+			script:  "create table Batch (id text primary key);",
+			wantErr: `the table name "Batch" is reserved: the REST routes use /db/<name>/rpc and /db/<name>/batch`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			migration := filepath.Join(dir, "migrations", "0001_init.sql")
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "schema"), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "schema", "s.sql"), []byte(tt.script), 0o600))
+
+			err := run(ctx, []string{"db", "diff", "-f", "init", "-dir", dir})
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				assert.FileExists(t, migration)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+			assert.NoFileExists(t, migration)
+		})
+	}
+}
+
 func TestGenFindsFunctions(t *testing.T) {
 	tests := []struct {
 		name          string

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,11 +41,7 @@ func dbDiff(ctx context.Context, args []string) (err error) {
 	defer func() { err = errors.Join(err, desired.Close()) }()
 
 	schemaDir := filepath.Join(*dir, "schema")
-	paths, err := migrations.LoadSchema(ctx, desired, schemaDir)
-	if err != nil {
-		return err
-	}
-	snap, err := schema.Read(ctx, desired)
+	paths, snap, err := loadDesired(ctx, desired, schemaDir)
 	if err != nil {
 		return err
 	}
@@ -72,6 +69,24 @@ func dbDiff(ctx context.Context, args []string) (err error) {
 		return nil
 	}
 	return genTypes(ctx, []string{"-dir", *dir})
+}
+
+// loadDesired runs the schema files of dir on db and returns their paths and
+// the snapshot. It refuses a reserved table name.
+func loadDesired(ctx context.Context, db *sql.DB, dir string) ([]string, *schema.Snapshot, error) {
+	paths, err := migrations.LoadSchema(ctx, db, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	snap, err := schema.Read(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = schema.CheckNames(snap)
+	if err != nil {
+		return nil, nil, err
+	}
+	return paths, snap, nil
 }
 
 func writeMigration(dir, name string, files []migrations.File, res diff.Result) error {
