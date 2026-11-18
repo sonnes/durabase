@@ -22,5 +22,5 @@
     { "tag": "v4", "new_sqlite_classes": ["Files"] }
   ],
   "ratelimits": [{ "name": "DURABASE_LIMIT", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } }],
-  "vars": { "DURABASE_AUTH_SECRET": "test-secret-of-32-characters-or-more", "DURABASE_ADMINS": "boss@shop.example, other@shop.example" }
+  "vars": { "DURABASE_AUTH_SECRET": "test-secret-of-32-characters-or-more", "DURABASE_ADMINS": "boss@shop.example, other@shop.example", "OIDC_SIGNING_KEY": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"Czgykq9pE7u4_QCt1D6ybvrkawaKT4m2y1psSLimPAE\",\"y\":\"6PcAjkUp63azqPwPE2rzsDAvg_2SGuDVABgPlq5NLjg\",\"d\":\"KjauSibU0on-8PMppcaxVyKxWboH5bzPjQq97NAfFf0\"}" }
 }

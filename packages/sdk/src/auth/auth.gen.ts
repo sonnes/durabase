@@ -40,6 +40,8 @@ export type Tables = {
       redirect_uri: string;
       code_challenge: string;
       resource: string;
+      scope: string;
+      nonce: string | null;
       expires_at: number;
     };
     insert: {
@@ -50,6 +52,8 @@ export type Tables = {
       redirect_uri: string;
       code_challenge: string;
       resource: string;
+      scope?: string;
+      nonce?: string | null;
       expires_at: number;
     };
     update: {
@@ -60,7 +64,29 @@ export type Tables = {
       redirect_uri?: string;
       code_challenge?: string;
       resource?: string;
+      scope?: string;
+      nonce?: string | null;
       expires_at?: number;
+    };
+    relationships: {
+      users: "one";
+    };
+  };
+  oauth_grants: {
+    row: {
+      user_id: string;
+      client_id: string;
+      created_at: number;
+    };
+    insert: {
+      user_id: string;
+      client_id: string;
+      created_at: number;
+    };
+    update: {
+      user_id?: string;
+      client_id?: string;
+      created_at?: number;
     };
     relationships: {
       users: "one";
@@ -128,6 +154,7 @@ export type Tables = {
     };
     relationships: {
       oauth_codes: "many";
+      oauth_grants: "many";
       sessions: "many";
     };
   };
@@ -179,7 +206,8 @@ export const migrations: Migration[] = [
     version: 3,
     name: "oauth",
     statements: [
-      "CREATE TABLE \"oauth_codes\" (\n  \"code_hash\" text primary key,\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"client_name\" text not null,\n  \"redirect_uri\" text not null,\n  \"code_challenge\" text not null,\n  \"resource\" text not null,\n  \"expires_at\" integer not null\n)",
+      "CREATE TABLE \"oauth_codes\" (\n  \"code_hash\" text primary key,\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"client_name\" text not null,\n  \"redirect_uri\" text not null,\n  \"code_challenge\" text not null,\n  \"resource\" text not null,\n  \"scope\" text not null default '',\n  \"nonce\" text,\n  \"expires_at\" integer not null\n)",
+      "CREATE TABLE \"oauth_grants\" (\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"created_at\" integer not null,\n  primary key (\"user_id\", \"client_id\")\n)",
       "ALTER TABLE \"sessions\" ADD COLUMN \"client_id\" text",
       "ALTER TABLE \"sessions\" ADD COLUMN \"client_name\" text",
     ],

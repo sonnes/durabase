@@ -6,7 +6,16 @@ CREATE TABLE "oauth_codes" (
   "redirect_uri" text not null,
   "code_challenge" text not null,
   "resource" text not null,
+  "scope" text not null default '',
+  "nonce" text,
   "expires_at" integer not null
+);
+
+CREATE TABLE "oauth_grants" (
+  "user_id" text not null references "users" ("id") on delete cascade,
+  "client_id" text not null,
+  "created_at" integer not null,
+  primary key ("user_id", "client_id")
 );
 
 ALTER TABLE "sessions" ADD COLUMN "client_id" text;

@@ -15,12 +15,16 @@
 // and sets the session cookies of the browser. Each token of /mcp has the
 // audience of /mcp, so it does not work at the REST routes. Each refresh
 // token works only for its client, and each refresh checks the admin again.
+//
+// A client that asks for the scope openid gets an ID token instead (oidc.ts).
+// Each user of the realm can sign in to it, and no admin check applies.
 
 import { z } from "zod";
 import type { RpcError } from "../protocol";
 import { adminOf } from "../admin/admins";
 import type { AuthDO } from "./auth";
-import type { User } from "./functions";
+import { hasOpenId, type User } from "./functions";
+import { DEFAULT_OIDC_KEY, ID_TOKEN_SECONDS, OIDC_METADATA, signIdToken, signingKey } from "./oidc";
 import { authenticate, clearSignInCookie, sessionCookies, signInCookie } from "./session";
 import { randomToken, signAccess, signRefresh, verifyRefresh } from "./tokens";
 
@@ -36,6 +40,9 @@ export interface OAuthOptions {
   authDO: () => DurableObjectStub<AuthDO>;
   // The fetch of the client documents. The default is the global fetch.
   fetch?: FetchFn;
+  // The private JWK of the ID tokens, from the secret OIDC_SIGNING_KEY.
+  // With none, the server gives no ID token.
+  oidcKey?: string;
 }
 
 // The life of an access token of /mcp.
@@ -45,7 +52,10 @@ const AUTHORIZE = "/oauth/authorize";
 const TOKEN = "/oauth/token";
 const RESOURCE_METADATA = "/.well-known/oauth-protected-resource";
 const SERVER_METADATA = "/.well-known/oauth-authorization-server";
+const OPENID_METADATA = "/.well-known/openid-configuration";
+const JWKS = "/.well-known/jwks.json";
 const SCOPES = ["offline_access"];
+const OIDC_SCOPES = ["openid", "email"];
 
 // The limits of a client document.
 const DOC_BYTES = 5 * 1024;
@@ -74,7 +84,14 @@ export async function oauth(request: Request, env: unknown, options: OAuthOption
       bearer_methods_supported: ["header"],
     });
   }
-  if (url.pathname === SERVER_METADATA) {
+  const oidc = options.oidcKey !== undefined;
+  if (url.pathname === JWKS && oidc) {
+    const key = await signingKey(options.oidcKey!);
+    return metadata(request, { keys: [key.publicJwk] }, 600);
+  }
+  const isServerMetadata = url.pathname === SERVER_METADATA || (url.pathname === OPENID_METADATA && oidc);
+  if (isServerMetadata) {
+    const oidcFields = oidc ? { jwks_uri: `${url.origin}${JWKS}`, ...OIDC_METADATA } : {};
     return metadata(request, {
       issuer: url.origin,
       authorization_endpoint: `${url.origin}${AUTHORIZE}`,
@@ -83,9 +100,10 @@ export async function oauth(request: Request, env: unknown, options: OAuthOption
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: SCOPES,
+      scopes_supported: oidc ? [...SCOPES, ...OIDC_SCOPES] : SCOPES,
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
+      ...oidcFields,
     });
   }
   const ctx: Context = { url, resource, env: env as Env, options };
@@ -107,10 +125,10 @@ const CORS = {
   "access-control-allow-headers": "content-type, mcp-protocol-version",
 };
 
-function metadata(request: Request, body: object): Response {
+function metadata(request: Request, body: object, maxAge = 3600): Response {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET" } });
-  return Response.json(body, { headers: { ...CORS, "cache-control": "max-age=3600" } });
+  return Response.json(body, { headers: { ...CORS, "cache-control": `max-age=${maxAge}` } });
 }
 
 // ---------------------------------------------------------------------------
@@ -227,6 +245,10 @@ interface Grant {
   redirectUri: string;
   state: string | null;
   challenge: string;
+  scope: string;
+  nonce: string | null;
+  // The scope has openid: the client gets an ID token, and no access.
+  oidc: boolean;
 }
 
 async function authorize(request: Request, ctx: Context): Promise<Response> {
@@ -246,14 +268,23 @@ async function authorize(request: Request, ctx: Context): Promise<Response> {
   if (q.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
     return fail("invalid_request", "the request needs a code_challenge with the method S256");
   }
+  const scope = (q.get("scope") ?? "").split(" ").filter(Boolean).join(" ");
+  const oidc = hasOpenId(scope);
   const resource = q.get("resource");
+  if (oidc && ctx.options.oidcKey === undefined) return fail("invalid_scope", "this server gives no ID token");
+  if (oidc && resource !== null) return fail("invalid_target", "a request with the scope openid has no resource");
   if (resource !== null && resource !== ctx.resource) return fail("invalid_target", `the resource must be ${ctx.resource}`);
-  const grant: Grant = { client, redirectUri, state, challenge };
+  const nonce = q.get("nonce");
+  if (nonce !== null && nonce.length > 256) return fail("invalid_request", "the nonce is too long");
+  const grant: Grant = { client, redirectUri, state, challenge, scope, nonce, oidc };
 
   const auth = ctx.options.authDO();
   if (request.method === "GET") {
     const user = await browserUser(request, ctx);
-    return consentPage(ctx, grant, user ? { user: user.user, cookies: user.cookies } : { step: "email" });
+    if (!user) return consentPage(ctx, grant, { step: "email" });
+    // A second sign-in to the same OIDC client shows no page.
+    if (oidc && (await auth.oauthGranted(user.user.id, client.id))) return allowFor(ctx, grant, user.user, user.cookies);
+    return consentPage(ctx, grant, { user: user.user, cookies: user.cookies });
   }
 
   // A POST must come from this page, not from another site.
@@ -305,13 +336,15 @@ function isAdmin(ctx: Context, user: User): boolean {
 }
 
 async function allowFor(ctx: Context, grant: Grant, user: User, cookies: string[]): Promise<Response> {
-  if (!isAdmin(ctx, user)) return consentPage(ctx, grant, { user, cookies }, 403);
+  if (!grant.oidc && !isAdmin(ctx, user)) return consentPage(ctx, grant, { user, cookies }, 403);
   const code = await ctx.options.authDO().oauthGrant(user.id, {
     client_id: grant.client.id,
     client_name: grant.client.name,
     redirect_uri: grant.redirectUri,
     code_challenge: grant.challenge,
-    resource: ctx.resource,
+    resource: grant.oidc ? "" : ctx.resource,
+    scope: grant.scope,
+    nonce: grant.nonce,
   });
   const res = redirectTo(grant.redirectUri, { code, state: grant.state, iss: ctx.url.origin });
   for (const c of cookies) res.headers.append("set-cookie", c);
@@ -360,6 +393,7 @@ async function token(request: Request, ctx: Context): Promise<Response> {
       resource: form.get("resource") ?? undefined,
     });
     if (!r.ok) return tokenError("invalid_grant", r.reason);
+    if (r.sid === null) return issueIdToken(ctx, r.user, clientId, r.scope, r.nonce);
     return issue(ctx, r.user, r.sid, r.counter, r.client_name);
   }
 
@@ -386,6 +420,21 @@ async function issue(ctx: Context, user: User, sid: string, counter: number, cli
     token_type: "Bearer",
     expires_in: MCP_ACCESS_SECONDS,
     refresh_token: await signRefresh(ctx.options.secret, sid, counter),
+  };
+  return Response.json(body, { headers: { ...CORS, "cache-control": "no-store" } });
+}
+
+// The answer for a code with the scope openid. The client keeps its own
+// sessions, so it gets no refresh token. OIDC needs an access_token in the
+// answer, so it gets a random one, which no route of durabase accepts.
+async function issueIdToken(ctx: Context, user: User, clientId: string, scope: string, nonce: string | null): Promise<Response> {
+  const key = await signingKey(ctx.options.oidcKey ?? "");
+  const body = {
+    access_token: randomToken(),
+    token_type: "Bearer",
+    expires_in: ID_TOKEN_SECONDS,
+    scope,
+    id_token: await signIdToken(key, { issuer: ctx.url.origin, user, clientId, nonce }),
   };
   return Response.json(body, { headers: { ...CORS, "cache-control": "no-store" } });
 }
@@ -440,16 +489,17 @@ function consentPage(ctx: Context, grant: Grant, view: View, status = 200, cooki
   const clientHost = new URL(grant.client.id).host;
   const action = escape(ctx.url.pathname + ctx.url.search);
   const local = isLoopback(redirect);
-  const parts = [
-    `<h1>${escape(grant.client.name)} wants to manage ${escape(ctx.url.host)}</h1>`,
-    `<div class="box"><p>The app <b>${escape(grant.client.name)}</b> of <b>${escape(clientHost)}</b> asks for admin access: it can read and change each database, user, mailbox and file of this site.</p>`,
-    `<p>After you allow it, the browser goes to <b>${escape(redirect.host)}</b>.</p></div>`,
-  ];
+  const name = escape(grant.client.name);
+  const what = grant.oidc
+    ? `<p>The app <b>${name}</b> of <b>${escape(clientHost)}</b> gets your email address. It gets no access to this site.</p>`
+    : `<p>The app <b>${name}</b> of <b>${escape(clientHost)}</b> asks for admin access: it can read and change each database, user, mailbox and file of this site.</p>`;
+  const title = grant.oidc ? `${name} wants to know your email` : `${name} wants to manage ${escape(ctx.url.host)}`;
+  const parts = [`<h1>${title}</h1>`, `<div class="box">${what}`, `<p>After you allow it, the browser goes to <b>${escape(redirect.host)}</b>.</p></div>`];
   if (local) {
     parts.push(`<div class="box warn"><p>This app runs on your computer. Allow it only if you started it just now.</p></div>`);
   }
   if ("user" in view) {
-    if (!isAdmin(ctx, view.user)) {
+    if (!grant.oidc && !isAdmin(ctx, view.user)) {
       parts.push(`<p class="error">${escape(view.user.email)} is not an admin.</p>`);
       parts.push(emailForm(action));
     } else {
@@ -476,7 +526,7 @@ function consentPage(ctx: Context, grant: Grant, view: View, status = 200, cooki
 
 function emailForm(action: string): string {
   return (
-    `<form method="post" action="${action}"><p>Sign in as an admin of this site.</p>` +
+    `<form method="post" action="${action}"><p>Sign in with your email.</p>` +
     `<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label>` +
     `<button class="primary" name="action" value="email">Send a code</button><button name="action" value="deny" formnovalidate>Deny</button></form>`
   );

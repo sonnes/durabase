@@ -30,6 +30,12 @@ const CLIENTS: Record<string, object> = {
     client_name: "A CLI",
     redirect_uris: ["http://localhost/callback"],
   },
+  "https://lw-test1.example/.well-known/oauth-client": {
+    client_id: "https://lw-test1.example/.well-known/oauth-client",
+    client_name: "LittleWork lw-test1",
+    redirect_uris: ["https://lw-test1.example/api/auth/oidc/callback"],
+    token_endpoint_auth_method: "none",
+  },
   "https://bad.example/client.json": {
     client_id: "https://other.example/client.json",
     client_name: "Bad",

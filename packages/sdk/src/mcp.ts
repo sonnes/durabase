@@ -19,6 +19,7 @@ import { adminOf } from "./admin/admins";
 import { ACTIONS, findAction, inputSchema, runAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
 import type { AuthDO } from "./auth/auth";
 import { oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
+import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
 import { MAX_BODY, readJson } from "./body";
 import { filesEnv } from "./files/ops";
@@ -44,6 +45,9 @@ export interface McpOptions extends AdminOptions {
   admins?: string;
   // The fetch of the OAuth client documents. The default is the global fetch.
   fetch?: FetchFn;
+  // The binding of the private JWK that signs the OIDC ID tokens. The
+  // default is OIDC_SIGNING_KEY. With no secret, the server gives no ID token.
+  oidcKey?: string;
 }
 
 const SERVER_INFO = { name: "durabase", title: "durabase admin", version: "0.0.4" };
@@ -78,6 +82,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
       admins: options.admins,
       authDO: () => authNs.get(authNs.idFromName(realm)),
       fetch: options.fetch,
+      oidcKey: typeof e[options.oidcKey ?? DEFAULT_OIDC_KEY] === "string" ? (e[options.oidcKey ?? DEFAULT_OIDC_KEY] as string) : undefined,
     });
     if (answer) return answer;
   }

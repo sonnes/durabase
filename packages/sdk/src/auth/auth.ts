@@ -66,6 +66,10 @@ export interface OAuthGrant {
   redirect_uri: string;
   code_challenge: string;
   resource: string;
+  // The scopes, divided by spaces, such as "openid email".
+  scope: string;
+  // The nonce of an OIDC request.
+  nonce: string | null;
 }
 
 type Stub = { rpc(body: unknown): Promise<RpcResponse | RpcResponse[] | undefined> };
@@ -147,6 +151,11 @@ export function auth(options: AuthOptions) {
       const code = randomToken();
       await this.call("oauth_grant", { ...grant, user_id: userId, code_hash: await sha256(`oauth.${code}`) });
       return code;
+    }
+
+    // True if the user allowed the OIDC client before.
+    async oauthGranted(userId: string, clientId: string): Promise<boolean> {
+      return (await this.call("oauth_granted", { user_id: userId, client_id: clientId })) as boolean;
     }
 
     // Takes an OAuth code and the PKCE verifier, and opens a session of the

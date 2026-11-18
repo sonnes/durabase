@@ -164,9 +164,14 @@ describe("discovery", () => {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: ["offline_access"],
+      scopes_supported: ["offline_access", "openid", "email"],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
+      // The OIDC fields, because the Worker has OIDC_SIGNING_KEY (oidc.test.ts).
+      jwks_uri: `${ORIGIN}/.well-known/jwks.json`,
+      subject_types_supported: ["public"],
+      id_token_signing_alg_values_supported: ["ES256"],
+      claims_supported: ["iss", "sub", "aud", "iat", "exp", "nonce", "email", "email_verified"],
     });
   });
 

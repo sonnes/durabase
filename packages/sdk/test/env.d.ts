@@ -10,6 +10,7 @@ declare global {
       FILES_BUCKET: R2Bucket;
       DURABASE_LIMIT: import("../src").Limiter;
       DURABASE_ADMINS: string;
+      OIDC_SIGNING_KEY: string;
     }
   }
 }

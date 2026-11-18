@@ -67,7 +67,21 @@ create table oauth_codes (
   redirect_uri text not null,
   -- The S256 PKCE challenge.
   code_challenge text not null,
-  -- The URL of the MCP endpoint, such as https://shop.example/mcp.
+  -- The URL of the MCP endpoint, such as https://shop.example/mcp. A code
+  -- with the scope openid has an empty resource.
   resource text not null,
+  -- The scopes, divided by spaces, such as "openid email".
+  scope text not null default '',
+  -- The nonce of an OIDC request. The ID token carries it.
+  nonce text,
   expires_at integer not null
+);
+
+-- One row for each OIDC client that a user allowed. A second sign-in to the
+-- same client shows no consent page.
+create table oauth_grants (
+  user_id text not null references users (id) on delete cascade,
+  client_id text not null,
+  created_at integer not null,
+  primary key (user_id, client_id)
 );
