@@ -103,8 +103,7 @@ export async function authenticate(request: Request, secret: string | undefined,
   if (header?.startsWith("Bearer ")) {
     const caller = await verifyAccess(secret, header.slice(7).trim());
     if (!caller) return { auth: ANON, cookies: [] };
-    const { sid, client: _, ...auth } = caller;
-    return { auth, sid, cookies: [] };
+    return { auth: caller.auth, sid: caller.sid, cookies: [] };
   }
 
   const jar = readCookies(request);
@@ -116,10 +115,7 @@ export async function authenticate(request: Request, secret: string | undefined,
 
   if (access) {
     const caller = await verifyAccess(secret, access);
-    if (caller) {
-      const { sid, client: _, ...auth } = caller;
-      return { auth, sid, cookies: [] };
-    }
+    if (caller) return { auth: caller.auth, sid: caller.sid, cookies: [] };
   }
   if (!refresh) return { auth: ANON, cookies: clearCookies() };
 

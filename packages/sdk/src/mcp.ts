@@ -137,13 +137,13 @@ async function authorize(
   if (!header?.startsWith("Bearer ")) {
     return rpcError(null, { code: ErrorCode.Forbidden, message: "the request needs an access token" }, 401, challenge);
   }
-  const caller = await verifyAccess(secret, header.slice(7).trim(), Date.now(), resource);
+  const caller = await verifyAccess(secret, header.slice(7).trim(), { aud: resource });
   if (!caller) {
     const invalid = { "www-authenticate": `${challenge["www-authenticate"]}, error="invalid_token"` };
     return rpcError(null, { code: ErrorCode.Forbidden, message: "the access token is not valid" }, 401, invalid);
   }
-  const admin = adminOf(e, caller, options.admins);
-  if (!admin) return rpcError(null, { code: ErrorCode.Forbidden, message: `${caller.email.toLowerCase()} is not an admin` }, 403);
+  const admin = adminOf(e, caller.auth, options.admins);
+  if (!admin) return rpcError(null, { code: ErrorCode.Forbidden, message: `${caller.auth.email.toLowerCase()} is not an admin` }, 403);
   return { email: admin.email, client: caller.client };
 }
 

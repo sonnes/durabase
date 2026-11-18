@@ -2,11 +2,12 @@
 // DURABASE_AUTH_SECRET. Each value has its own prefix, so a signature of one
 // kind is never valid as another kind.
 //
-//   access token   an HS256 JWT, for 5 minutes. A token of /mcp has the
-//                  audience of /mcp, and lasts 1 hour.
+//   access token   an HS256 JWT, for ACCESS_SECONDS. A token of /mcp has the
+//                  audience of /mcp, and lasts MCP_ACCESS_SECONDS (oauth.ts).
 //   refresh token  r1.<session id>.<counter>.<signature>, as in Supabase
 //   code hash      HMAC of the email and the 6-digit code
 //   link hash      SHA-256 of the random link token and the nonce of the browser
+//   OAuth code     SHA-256 of oauth.<code>
 
 import type { Auth } from "../caller";
 
@@ -86,7 +87,11 @@ export function randomCode(): string {
 
 // nonce is the value of the sign-in cookie of the browser (session.ts).
 export async function linkHash(token: string, nonce: string): Promise<string> {
-  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(`link.${token}.${nonce}`)));
+  return sha256(`link.${token}.${nonce}`);
+}
+
+export async function oauthCodeHash(code: string): Promise<string> {
+  return sha256(`oauth.${code}`);
 }
 
 export async function codeHash(secret: string, email: string, code: string): Promise<string> {
@@ -142,12 +147,22 @@ export async function signAccess(
   return `${body}.${await sign(secret, body)}`;
 }
 
-export type AccessCaller = Auth & { role: "authenticated"; sid: string; client?: string };
+// client is set only on a token with an audience.
+export interface AccessCaller {
+  auth: Auth & { role: "authenticated" };
+  sid: string;
+  client?: string;
+}
 
 // The caller of an access token, or undefined if the token is not valid. The
 // audience of the token must be aud. With no aud, a token with an audience
 // is not valid, so a token of /mcp does not work at the REST routes.
-export async function verifyAccess(secret: string, token: string, now = Date.now(), aud?: string): Promise<AccessCaller | undefined> {
+export async function verifyAccess(
+  secret: string,
+  token: string,
+  opts: { aud?: string; now?: number } = {},
+): Promise<AccessCaller | undefined> {
+  const now = opts.now ?? Date.now();
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== JWT_HEADER) return undefined;
   if (!(await verify(secret, `${parts[0]}.${parts[1]}`, parts[2]))) return undefined;
@@ -158,8 +173,11 @@ export async function verifyAccess(secret: string, token: string, now = Date.now
     return undefined;
   }
   if (claims.role !== "authenticated" || typeof claims.exp !== "number" || claims.exp * 1000 <= now) return undefined;
-  if (claims.aud !== aud) return undefined;
-  const caller: AccessCaller = { role: "authenticated", sub: claims.sub, email: claims.email, groups: claims.groups ?? [], sid: claims.sid };
+  if (claims.aud !== opts.aud) return undefined;
+  const caller: AccessCaller = {
+    auth: { role: "authenticated", sub: claims.sub, email: claims.email, groups: claims.groups ?? [] },
+    sid: claims.sid,
+  };
   if (typeof claims.client === "string") caller.client = claims.client;
   return caller;
 }

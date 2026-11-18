@@ -17,7 +17,7 @@ import * as functions from "./functions";
 import type { Exchanged, GrantKind, Refreshed, User, Verified } from "./functions";
 import { CODE_MINUTES } from "./functions";
 import { isLocalOrigin } from "./session";
-import { codeHash, linkHash, pkceChallenge, randomCode, randomToken, sha256 } from "./tokens";
+import { codeHash, linkHash, oauthCodeHash, pkceChallenge, randomCode, randomToken } from "./tokens";
 
 export interface SignInEmail {
   email: string;
@@ -151,7 +151,7 @@ export function auth(options: AuthOptions) {
     // its hash.
     async oauthGrant(userId: string, grant: OAuthGrant): Promise<string> {
       const code = randomToken();
-      await this.call("oauth_grant", { ...grant, user_id: userId, code_hash: await sha256(`oauth.${code}`) });
+      await this.call("oauth_grant", { ...grant, user_id: userId, code_hash: await oauthCodeHash(code) });
       return code;
     }
 
@@ -165,7 +165,7 @@ export function auth(options: AuthOptions) {
     async oauthExchange(code: string, verifier: string, check: { client_id: string; redirect_uri: string; resource?: string }): Promise<Exchanged> {
       return (await this.call("oauth_exchange", {
         ...check,
-        code_hash: await sha256(`oauth.${code}`),
+        code_hash: await oauthCodeHash(code),
         code_challenge: await pkceChallenge(verifier),
       })) as Exchanged;
     }
