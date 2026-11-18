@@ -1,7 +1,7 @@
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { create, createClient, ErrorCode, type Mailbox } from "../src";
+import { create, createClient, ErrorCode, studio, type Mailbox } from "../src";
 import { signAccess } from "../src/auth/tokens";
 import type { Database } from "./durabase.gen";
 import { cookieHeader, lastCode } from "./helpers";
@@ -45,6 +45,12 @@ describe("the studio page", () => {
     expect(await rpc.json()).toEqual({ error: { code: -32600, message: "use POST" } });
   });
 
+  it("answers only its own path, and throws for a short secret on it", async () => {
+    const short = { ...env, DURABASE_AUTH_SECRET: "x".repeat(31) };
+    expect(await studio(new Request(`${ORIGIN}/db/x/t`), short)).toBeUndefined();
+    await expect(studio(new Request(`${ORIGIN}/_durabase`), short)).rejects.toThrow("the secret DURABASE_AUTH_SECRET must have 32 characters or more");
+  });
+
   it("signs an admin in and out through the auth routes of its config", async () => {
     const html = await (await SELF.fetch(`${ORIGIN}/_durabase`)).text();
     const json = /<script id="config" type="application\/json">(.*?)<\/script>/s.exec(html)?.[1] ?? "{}";
@@ -78,11 +84,6 @@ describe("the admin check", () => {
     const out = await call(await cookieOf("someone@example.com"), "me");
     expect(out.status).toBe(403);
     expect(out.error?.code).toBe(ErrorCode.Forbidden);
-  });
-
-  it("accepts the group admin", async () => {
-    const out = await call(await admin(), "me");
-    expect(out.result).toMatchObject({ email: "ops@shop.example" });
   });
 
   it("accepts an address of DURABASE_ADMINS, adds the group admin and writes an audit row", async () => {
@@ -219,7 +220,7 @@ describe("the database section", () => {
 
   it("refuses a row write to a mailbox, which accepts select only", async () => {
     const out = await call(await admin(), "rows.insert", { database: "mail://orders@shop.example", table: "messages", rows: [{ id: "x" }] });
-    expect(out.error).toBeDefined();
+    expect(out.error).toEqual({ code: ErrorCode.MethodNotFound, message: "insert is not a method of this database. Use a function." });
   });
 });
 

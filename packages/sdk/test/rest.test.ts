@@ -166,6 +166,19 @@ describe("REST over HTTP", () => {
     expect(await res.json()).toEqual([{ id: "LP-1", amount_paise: 100 }]);
   });
 
+  it("matches like with * and in with a quoted value", async () => {
+    const { name, call } = await shop();
+    await createClient<Database>(`db://${name}`, { env }).from("orders").insert([
+      { id: "XX-9", amount_paise: 100, customer: "{}", customer_email: "asha@example.com", notes: "a,b" },
+      { id: "XX-8", amount_paise: 100, customer: "{}", customer_email: "asha@example.com", notes: "c" },
+      { id: "XX-7", amount_paise: 100, customer: "{}", customer_email: "asha@example.com", notes: "a" },
+    ]);
+    const like = await call("/orders?select=id&id=like.LP*&order=id");
+    expect(await like.json()).toEqual([{ id: "LP-1" }, { id: "LP-2" }]);
+    const list = await call('/orders?select=id&notes=in.("a,b",c)&order=id');
+    expect(await list.json()).toEqual([{ id: "XX-8" }, { id: "XX-9" }]);
+  });
+
   it("gives */* for no rows", async () => {
     const { call } = await shop();
     const res = await call("/orders?id=eq.none");

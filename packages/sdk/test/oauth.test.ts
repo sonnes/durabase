@@ -133,6 +133,25 @@ describe("discovery", () => {
     });
   });
 
+  it.each(["/.well-known/oauth-protected-resource", "/oauth/token"])("answers a CORS preflight to %s", async (path) => {
+    const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "OPTIONS" });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    expect(res.headers.get("access-control-allow-headers")).toBe("content-type");
+  });
+
+  it("answers HEAD on the metadata with no body", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/.well-known/oauth-protected-resource`, { method: "HEAD" });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("");
+  });
+
+  it("sends the methods of the metadata in Allow with a 405", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/.well-known/oauth-protected-resource`, { method: "POST" });
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("GET, HEAD");
+  });
+
   it("points a request with no token to the metadata", async () => {
     const res = await SELF.fetch(RESOURCE, { method: "POST", body: "{}" });
     expect(res.status).toBe(401);

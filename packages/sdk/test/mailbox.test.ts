@@ -129,6 +129,13 @@ describe("send", () => {
     expect(error?.code).toBe(-32602);
   });
 
+  it("names the field of a wrong argument in the error", async () => {
+    const { mail } = await freshMailbox();
+    const { error } = await mail.rpc("send", { to: "asha@example.com", subject: 5 as unknown as string, text: "Hi" });
+    expect(error?.code).toBe(-32602);
+    expect(error?.message).toMatch(/^subject: /);
+  });
+
   it("refuses a message with no text and no HTML", async () => {
     const { mail } = await freshMailbox();
     const { error } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi" });

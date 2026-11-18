@@ -1,9 +1,10 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { create, createClient } from "../src";
+import { create, createClient, mcp as mcpServer, type Mailbox } from "../src";
 import { MCP_VERSION } from "../src/mcp";
 import { signAccess } from "../src/auth/tokens";
+import { created } from "./create";
 import type { Database } from "./durabase.gen";
 
 // The MCP server of the test Worker: POST https://test/mcp.
@@ -31,7 +32,7 @@ interface Options {
   id?: number | null;
 }
 
-async function mcp(method: string, params: Record<string, unknown> = {}, o: Options = {}) {
+async function mcpRequest(method: string, params: Record<string, unknown> = {}, o: Options = {}): Promise<Request> {
   const bearer = o.bearer === undefined ? await token() : o.bearer;
   const name = (params.name ?? params.uri) as string | undefined;
   const headers: Record<string, string> = {
@@ -45,9 +46,16 @@ async function mcp(method: string, params: Record<string, unknown> = {}, o: Opti
   };
   const body: Record<string, unknown> = { jsonrpc: "2.0", method, params: { ...params, _meta: meta() } };
   if (o.id !== null) body.id = o.id ?? 1;
-  const res = await SELF.fetch(URL_, { method: "POST", headers, body: JSON.stringify(body) });
+  return new Request(URL_, { method: "POST", headers, body: JSON.stringify(body) });
+}
+
+async function answerOf(res: Response) {
   const text = await res.text();
   return { res, body: text ? (JSON.parse(text) as { result?: any; error?: { code: number; message: string; data?: any } }) : undefined };
+}
+
+async function mcp(method: string, params: Record<string, unknown> = {}, o: Options = {}) {
+  return answerOf(await SELF.fetch(await mcpRequest(method, params, o)));
 }
 
 async function tool(name: string, args: Record<string, unknown>) {
@@ -109,6 +117,12 @@ describe("the transport", () => {
     const { res, body } = await mcp("notifications/cancelled", {}, { id: null });
     expect(res.status).toBe(202);
     expect(body).toBeUndefined();
+  });
+
+  it("answers only its own paths, and throws for a short secret on them", async () => {
+    const short = { ...env, DURABASE_AUTH_SECRET: "x".repeat(31) };
+    expect(await mcpServer(new Request("https://test/db/x/t"), short)).toBeUndefined();
+    await expect(mcpServer(await mcpRequest("tools/list"), short)).rejects.toThrow("the secret DURABASE_AUTH_SECRET must have 32 characters or more");
   });
 
   it("answers a body that is not JSON with a parse error", async () => {
@@ -199,6 +213,13 @@ describe("discovery and tools", () => {
     expect(bad.content[0].text).toMatch(/^table: /);
   });
 
+  it("lists no buckets for a Worker with no Files binding", async () => {
+    const { FILES: _, ...noFiles } = env;
+    const request = await mcpRequest("tools/call", { name: "buckets.list", arguments: {} });
+    const { body } = await answerOf((await mcpServer(request, noFiles))!);
+    expect(body?.result.structuredContent).toEqual({ result: [] });
+  });
+
   it("answers an unknown tool with a JSON-RPC error", async () => {
     const { body } = await mcp("tools/call", { name: "db.rows", arguments: {} });
     expect(body?.error).toEqual({ code: -32602, message: "unknown tool: db.rows" });
@@ -231,8 +252,26 @@ describe("resources", () => {
     expect(tables).toEqual(expect.arrayContaining(["users", "sessions"]));
   });
 
-  it("answers an unknown resource with -32002", async () => {
-    const { body } = await mcp("resources/read", { uri: "https://example.com" });
+  it("reads the messages of a mailbox", async () => {
+    const mailbox = await created(env.MAILBOX, "mail", `${crypto.randomUUID().slice(0, 8)}@example.com`);
+    const mail = createClient<Mailbox>(env.MAILBOX, { name: mailbox });
+    const { data } = await mail.rpc("send", { to: "asha@example.com", subject: "Hi", text: "Hi" });
+    const read = await mcp("resources/read", { uri: `mail://${mailbox}` });
+    const messages = JSON.parse(read.body!.result.contents[0].text) as { id: string; subject: string }[];
+    expect(messages.map((m) => [m.id, m.subject])).toEqual([[data!.id, "Hi"]]);
+  });
+
+  it("reads the files of a bucket", async () => {
+    const name = `${crypto.randomUUID()}.txt`;
+    const media = createClient("files://media", { env });
+    expect((await media.upload(name, "hi", { contentType: "text/plain" })).error).toBeNull();
+    const read = await mcp("resources/read", { uri: "files://media" });
+    const files = JSON.parse(read.body!.result.contents[0].text) as { name: string }[];
+    expect(files.map((f) => f.name)).toContain(name);
+  });
+
+  it.each(["https://example.com", "db://x/a/b", "files://media/x"])("answers the unknown resource %s with -32002", async (uri) => {
+    const { body } = await mcp("resources/read", { uri });
     expect(body?.error?.code).toBe(-32002);
   });
 });

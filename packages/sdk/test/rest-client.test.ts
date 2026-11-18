@@ -73,9 +73,26 @@ describe("the client over HTTP", () => {
 
   it("gives an error of the full batch to each call", async () => {
     const db = await (await shop()).as({ id: "u-asha", email: "asha@example.com" });
-    const results = await db.batch(Array.from({ length: 101 }, () => db.rpc("whoami")));
-    const error = { code: -32602, message: "a batch has 100 calls at most" };
-    expect(results.map((r) => r.error)).toEqual(results.map(() => error));
+    const row = (id: string) => ({ id, amount_paise: 1, customer: "{}", customer_email: "asha@example.com", notes: "x".repeat(600_000) });
+    const results = await db.batch([db.from("orders").insert(row("LP-8")), db.from("orders").insert(row("LP-9"))]);
+    const error = { code: -32600, message: "the body is larger than 1000000 bytes" };
+    expect(results.map((r) => r.error)).toEqual([error, error]);
+  });
+
+  it("gives an answer that is not JSON as an error, and does not throw", async () => {
+    const { name } = await shop();
+    const fetchFn = async () => new Response("oops", { status: 502 });
+    const db = createClient<Database>(`db://${name}`, { origin: "https://test", fetch: fetchFn });
+    const r = await db.from("orders").select("id");
+    expect(r).toEqual({ data: null, error: { code: -32603, message: "the server answered 502" }, count: null });
+  });
+
+  it("refuses a filter on a column that is a query key", async () => {
+    const { name } = await shop();
+    const db = createClient(`db://${name}`, { origin: "https://test", fetch: (input, init) => SELF.fetch(input, init) });
+    const query = () => db.from("orders").select().eq("order", 1);
+    await expect(query()).rejects.toBeInstanceOf(TypeError);
+    await expect(query()).rejects.toThrow("a filter on the column order has no REST form: order is a query key");
   });
 
   it("matches like patterns with % as the binding does", async () => {

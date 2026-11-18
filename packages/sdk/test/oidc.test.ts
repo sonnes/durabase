@@ -1,6 +1,8 @@
 import { SELF } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { browserUser, fromBase64url, pkce } from "./helpers";
+import worker from "./worker";
 
 // The OIDC ID token of the Auth DO, for a LittleWork daemon. The daemon is a
 // public client with a client document (test/worker.ts). The Worker signs
@@ -119,6 +121,13 @@ describe("the sign-in of a daemon", () => {
     const to = new URL(res.headers.get("location")!);
     expect(to.origin + to.pathname).toBe(CALLBACK);
     expect(to.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("refuses the scope openid on a Worker with no OIDC key", async () => {
+    const { OIDC_SIGNING_KEY: _, ...noKey } = env;
+    const { challenge } = await pkce();
+    const res = await worker.fetch(new Request(authorizeUrl({ code_challenge: challenge }), { redirect: "manual" }), noKey as Cloudflare.Env);
+    expect(new URL(res.headers.get("location")!).searchParams.get("error")).toBe("invalid_scope");
   });
 
   it("refuses the scope openid with a resource", async () => {

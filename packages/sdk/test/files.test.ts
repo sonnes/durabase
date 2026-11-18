@@ -179,6 +179,7 @@ describe("downloads", () => {
     const { data: version } = await printables.list(name);
     const guess = await SELF.fetch(`${url}?v=${version![0].version}`);
     expect(guess.status).toBe(404);
+    expect(await guess.json()).toMatchObject({ code: -32007 });
   });
 
   it("lists only the files that the select rule accepts", async () => {
@@ -231,7 +232,9 @@ describe("a bucket that was public", () => {
     });
     const url = `${ORIGIN}/files/printables/${name}?v=${data!.version}`;
 
-    expect((await SELF.fetch(url)).status).toBe(404);
+    const anon = await SELF.fetch(url);
+    expect(anon.status).toBe(404);
+    expect(await anon.json()).toMatchObject({ code: -32007 });
     const buyer = await SELF.fetch(url, { headers: { authorization: await bearer("asha", ["buyer"]) } });
     expect(buyer.status).toBe(200);
     expect(buyer.headers.get("cache-control")).toBe("private, no-store");

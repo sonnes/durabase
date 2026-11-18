@@ -137,6 +137,15 @@ describe("sign-in with a code", () => {
     expect(res.headers.get("allow")).toBe("POST");
     expect(await res.json()).toEqual({ code: -32600, message: "use POST for /auth/main/otp" });
   });
+
+  it("answers an unknown route with 404 and the list of the routes", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/auth/main/nope`, { headers: { origin: ORIGIN } });
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { code: number; message: string };
+    expect(body.code).toBe(-32601);
+    expect(body.message).toMatch(/^no route \/auth\/main\/nope\. Use /);
+    for (const route of Object.keys(AUTH_ROUTES)) expect(body.message).toContain(route);
+  });
 });
 
 describe("sign-in with the link", () => {
