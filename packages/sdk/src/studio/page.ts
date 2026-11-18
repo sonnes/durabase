@@ -1,8 +1,12 @@
 // The HTML page of the studio. It has no build step: plain JavaScript that
-// calls POST <base>/rpc. The page writes each value with textContent, so a
-// value from a table cannot run as HTML.
+// calls POST <base>/rpc and the auth routes in CONFIG.auth. The page writes
+// each value with textContent, so a value from a table cannot run as HTML.
 
-export function page(config: { realm: string; base: string }): string {
+import type { AuthRoute } from "../auth/routes";
+
+export type AuthUrls = Record<AuthRoute, { method: "GET" | "POST"; url: string }>;
+
+export function page(config: { realm: string; base: string; auth: AuthUrls }): string {
   const json = JSON.stringify(config).replace(/</g, "\\u003c");
   return HTML.replace("__CONFIG__", json);
 }
@@ -134,14 +138,15 @@ async function rpc(method, params) {
   return body.result;
 }
 
-async function authCall(method, params) {
-  const res = await fetch("/auth/" + encodeURIComponent(CONFIG.realm), {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  const body = await res.json();
-  if (body.error) throw new Failed(body.error);
-  return body.result;
+async function authCall(route, params) {
+  const { method, url } = CONFIG.auth[route];
+  const init = { method };
+  if (params) { init.headers = { "content-type": "application/json" }; init.body = JSON.stringify(params); }
+  const res = await fetch(url, init);
+  if (res.status === 204) return null;
+  const body = await res.json().catch(() => ({ message: "HTTP " + res.status }));
+  if (!res.ok) throw new Failed(body);
+  return body;
 }
 
 // Runs an action and shows its error.
@@ -486,12 +491,12 @@ function signIn() {
   const box = h("div.signin");
   const step1 = () => box.replaceChildren(h("h1", {}, "Durabase Studio"), h("p.sub", {}, "Sign in with the email of an admin."),
     h("form", { onsubmit: (e) => { e.preventDefault(); run(async () => {
-      await authCall("signInWithOtp", { email: email.value, next: CONFIG.base });
+      await authCall("otp", { email: email.value, next: CONFIG.base });
       step2();
     }); } }, email, h("button.pri", { type: "submit" }, "Email me a code")));
   const step2 = () => box.replaceChildren(h("h1", {}, "Check your email"), h("p.sub", {}, "Type the code that we sent to " + email.value + ", or open the link."),
     h("form", { onsubmit: (e) => { e.preventDefault(); run(async () => {
-      await authCall("verifyOtp", { email: email.value, code: code.value.trim() });
+      await authCall("verify", { email: email.value, code: code.value.trim() });
       await start();
     }); } }, code, h("button.pri", { type: "submit" }, "Sign in")),
     h("p", {}, h("a", { href: "#", onclick: (e) => { e.preventDefault(); step1(); } }, "Use another email")));
@@ -500,7 +505,7 @@ function signIn() {
 }
 
 async function signOut() {
-  await run(() => authCall("signOut", {}));
+  await run(() => authCall("logout"));
   signIn();
 }
 

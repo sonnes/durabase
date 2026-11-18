@@ -13,6 +13,7 @@ import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, 
 import { restTransport, type Transport } from "./rest-client";
 import { Query, type ClientTable } from "./query";
 import type { AnyDatabase, DatabaseShape, Result, TableName } from "./types";
+import { AUTH_ROUTES, authPath, type AuthRoute } from "./auth/routes";
 import { FilesClient } from "./files/client";
 import type { FilesBindings } from "./files/ops";
 import { BINDINGS, parseUri, routeOf } from "./uri";
@@ -249,35 +250,35 @@ export class AuthClient {
   // Sends one email with a link and a 6-digit code. The link goes to next, a
   // path on this site. The default is "/".
   signInWithOtp(args: { email: string; next?: string }): Promise<Result<null>> {
-    return this.call("POST", "otp", args);
+    return this.call("otp", args);
   }
 
   // Signs in with the code from the email.
   async verifyOtp(args: { email: string; code: string }): Promise<Result<AuthUser>> {
-    const r = await this.call<{ user: Omit<AuthUser, "role"> }>("POST", "verify", args);
+    const r = await this.call<{ user: Omit<AuthUser, "role"> }>("verify", args);
     if (r.error || !r.data) return failed(r.error ?? { code: ErrorCode.InternalError, message: "no user" });
     return { data: { ...r.data.user, role: "authenticated" }, error: null, count: null };
   }
 
   // The signed-in user, or null.
   getUser(): Promise<Result<AuthUser | null>> {
-    return this.call("GET", "user");
+    return this.call("user");
   }
 
   signOut(): Promise<Result<null>> {
-    return this.call("POST", "logout");
+    return this.call("logout");
   }
 
-  private async call<T>(method: "GET" | "POST", route: string, params?: object): Promise<Result<T>> {
+  private async call<T>(route: AuthRoute, params?: object): Promise<Result<T>> {
     if (!this.http) {
       return failed({ code: ErrorCode.InvalidRequest, message: "db.auth needs a client over HTTP, such as createClient(\"db://shop\")" });
     }
-    const init: RequestInit = { method };
+    const init: RequestInit = { method: AUTH_ROUTES[route] };
     if (params) {
       init.headers = { "content-type": "application/json" };
       init.body = JSON.stringify(params);
     }
-    const res = await this.http.fetch(`${this.http.origin}/auth/${encodeURIComponent(this.realm)}/${route}`, init);
+    const res = await this.http.fetch(`${this.http.origin}${authPath(this.realm, route)}`, init);
     if (res.status === 204) return { data: null as T, error: null, count: null };
     let body: unknown;
     try {

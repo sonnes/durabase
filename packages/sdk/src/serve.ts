@@ -20,6 +20,7 @@
 import { appEnv, type AppEnv } from "./app";
 import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
+import { AUTH_ROUTES, authPath, isAuthRoute } from "./auth/routes";
 import { authenticate, clearCookies, clearSignInCookie, isLocalOrigin, readNonce, sameOrigin, sessionCookies, signInCookie, type Session } from "./auth/session";
 import { randomToken } from "./auth/tokens";
 import { createListed } from "./create";
@@ -136,13 +137,17 @@ async function serveAuth(
   if (route.path.length === 1 && route.path[0] === "callback" && request.method === "GET") {
     return callback(request, secret, authDO);
   }
-  const action = route.path.length === 1 ? AUTH_ROUTES[route.path[0]] : undefined;
-  if (!action) return restError({ code: ErrorCode.MethodNotFound, message: `no route ${new URL(request.url).pathname}. Use otp, verify, user or logout.` }, 404);
-  if (request.method !== action.method) return restError({ code: ErrorCode.InvalidRequest, message: `use ${action.method} for /auth/${realm}/${route.path[0]}` }, 405);
+  const name = route.path.length === 1 ? route.path[0] : "";
+  if (!isAuthRoute(name)) {
+    const message = `no route ${new URL(request.url).pathname}. Use ${Object.keys(AUTH_ROUTES).join(", ")}.`;
+    return restError({ code: ErrorCode.MethodNotFound, message }, 404);
+  }
+  const method = AUTH_ROUTES[name];
+  if (request.method !== method) return restError({ code: ErrorCode.InvalidRequest, message: `use ${method} for ${authPath(realm, name)}` }, 405);
   if (!sameOrigin(request)) return restError({ code: ErrorCode.Forbidden, message: "the request must come from a page of this site" }, 403);
 
   let params: Record<string, unknown> = {};
-  const read = action.method === "POST" ? await readOptionalJson(request, maxBody) : { ok: true as const, value: undefined };
+  const read = method === "POST" ? await readOptionalJson(request, maxBody) : { ok: true as const, value: undefined };
   if (!read.ok) return restError(read.error, read.status);
   if (read.value !== undefined) {
     const isObject = typeof read.value === "object" && read.value !== null && !Array.isArray(read.value);
@@ -153,7 +158,7 @@ async function serveAuth(
   const answer = (result: unknown, cookies: string[] = []) => withCookies(result === undefined ? new Response(null, { status: 204 }) : Response.json(result), cookies);
   const fail = (error: RpcError, cookies: string[] = []) => withCookies(restError(error), cookies);
 
-  switch (route.path[0]) {
+  switch (name) {
     case "otp": {
       if (typeof params.email !== "string") return fail({ code: ErrorCode.InvalidParams, message: "otp needs an email" });
       const origin = new URL(request.url).origin;
@@ -182,21 +187,17 @@ async function serveAuth(
       const session = await authenticate(request, secret, () => auth);
       return answer(userOf(session), session.cookies);
     }
-    default: {
+    case "logout": {
       const session = await authenticate(request, secret, () => auth);
       if (session.sid) await auth.signOut(session.sid);
       return answer(undefined, clearCookies());
     }
+    default: {
+      const missing: never = name;
+      throw new Error(`no case for the auth route ${String(missing)}`);
+    }
   }
 }
-
-// The REST routes of /auth/<realm>. GET /auth/<realm>/callback comes first.
-const AUTH_ROUTES: Record<string, { method: "GET" | "POST" }> = {
-  otp: { method: "POST" },
-  verify: { method: "POST" },
-  user: { method: "GET" },
-  logout: { method: "POST" },
-};
 
 const VERIFY_ERRORS = {
   invalid: "the code or the link is not valid",

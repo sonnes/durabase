@@ -2,6 +2,7 @@ import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { createClient, type Mailbox } from "../src";
+import { AUTH_ROUTES, authPath, type AuthRoute } from "../src/auth/routes";
 import { signAccess, signRefresh } from "../src/auth/tokens";
 
 // The test Worker serves https://test. The Auth DO sends the sign-in email
@@ -15,13 +16,11 @@ function freshEmail(): string {
   return `${crypto.randomUUID().slice(0, 8)}@example.com`;
 }
 
-const AUTH_ROUTES = { otp: "POST", verify: "POST", user: "GET", logout: "POST" } as const;
-
 // A call of a REST route of /auth/main. A 2xx answer is the result, and
 // each other answer is the error.
-async function authCall(route: keyof typeof AUTH_ROUTES, params: object = {}, headers: Record<string, string> = {}) {
+async function authCall(route: AuthRoute, params: object = {}, headers: Record<string, string> = {}) {
   const method = AUTH_ROUTES[route];
-  const res = await SELF.fetch(`${ORIGIN}/auth/main/${route}`, {
+  const res = await SELF.fetch(`${ORIGIN}${authPath("main", route)}`, {
     method,
     headers: { origin: ORIGIN, "content-type": "application/json", ...headers },
     body: method === "POST" ? JSON.stringify(params) : undefined,

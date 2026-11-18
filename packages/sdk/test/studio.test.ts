@@ -33,7 +33,45 @@ describe("the studio page", () => {
     expect(res.headers.get("content-type")).toContain("text/html");
     expect(await res.text()).toContain("<title>Durabase Studio</title>");
   });
+
+  it("signs an admin in and out through the auth routes of its config", async () => {
+    const html = await (await SELF.fetch(`${ORIGIN}/_durabase`)).text();
+    const json = /<script id="config" type="application\/json">(.*?)<\/script>/s.exec(html)?.[1] ?? "{}";
+    const config = JSON.parse(json) as { base: string; auth: Record<string, { method: string; url: string }> };
+    const send = (route: string, body?: object, cookie?: string) =>
+      SELF.fetch(`${ORIGIN}${config.auth[route].url}`, {
+        method: config.auth[route].method,
+        headers: { origin: ORIGIN, "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+
+    const email = "boss@shop.example";
+    expect((await send("otp", { email, next: config.base })).status).toBe(204);
+    const verified = await send("verify", { email, code: await lastCode(email) });
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toMatchObject({ user: { email } });
+    const cookie = verified.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    expect((await call(cookie, "me")).result).toMatchObject({ email });
+
+    expect((await send("logout", undefined, cookie)).status).toBe(204);
+  });
 });
+
+// The code of the last sign-in email to this address.
+async function lastCode(email: string): Promise<string> {
+  const mail = createClient<Mailbox>("mail://orders@shop.example", { env });
+  const { data } = await mail
+    .from("messages")
+    .select("text")
+    .eq("folder", "outbox")
+    .like("to_addresses", `%${email}%`)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  return /Or type this code: (\d{6})/.exec(data?.[0]?.text ?? "")?.[1] ?? "";
+}
 
 describe("the admin check", () => {
   it("refuses a call with no session", async () => {

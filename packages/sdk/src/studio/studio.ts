@@ -20,6 +20,7 @@
 import { adminOf, ADMIN_GROUP } from "../admin/admins";
 import { runAction, type Answer } from "../admin/catalog";
 import { appEnv } from "../app";
+import { AUTH_ROUTES, authPath, type AuthRoute } from "../auth/routes";
 import { authenticate } from "../auth/session";
 import { createListed } from "../create";
 import type { DatabaseRpc } from "../database";
@@ -27,7 +28,7 @@ import type { FilesBindings } from "../files/ops";
 import { MAX_BODY, readJson, withCookies } from "../http";
 import { ErrorCode, type RpcError } from "../protocol";
 import type { Scheme } from "../uri";
-import { page } from "./page";
+import { page, type AuthUrls } from "./page";
 
 export interface StudioOptions {
   // The path of the studio. The default is /_durabase.
@@ -67,7 +68,10 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   const realm = app.realm;
   if (rest === "" || rest === "/") {
     if (request.method !== "GET") return new Response("use GET", { status: 405 });
-    return new Response(page({ realm, base }), {
+    const auth = Object.fromEntries(
+      Object.entries(AUTH_ROUTES).map(([route, method]) => [route, { method, url: authPath(realm, route as AuthRoute) }]),
+    ) as AuthUrls;
+    return new Response(page({ realm, base, auth }), {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
