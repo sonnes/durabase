@@ -81,12 +81,6 @@ export type ReplyInput = z.input<typeof ReplyInput>;
 export const MarkReadInput = z.object({ id: z.string(), read: z.boolean() });
 export const MoveInput = z.object({ id: z.string(), folder: z.enum(["inbox", "trash"]) });
 
-function parse<T extends z.ZodTypeAny>(schema: T, args: unknown): z.output<T> {
-  const r = schema.safeParse(args);
-  if (!r.success) throw new DurabaseError(ErrorCode.InvalidParams, r.error.issues.map((i) => i.message).join("; "));
-  return r.data;
-}
-
 function list(a: Address | Address[]): Address[] {
   return Array.isArray(a) ? a : [a];
 }
@@ -130,8 +124,7 @@ function address(tx: Tx<Tables>): string {
   return tx.name;
 }
 
-export const send = fn((tx, args: SendInput): Queued => {
-  const a = parse(SendInput, args);
+export const send = fn(SendInput, (tx, a): Queued => {
   const to = list(a.to);
   const cc = a.cc ?? [];
   checkRecipients(to, cc);
@@ -152,8 +145,7 @@ export const send = fn((tx, args: SendInput): Queued => {
 // Answers a message in its thread. The reply goes to the Reply-To address of
 // an inbound message, or else to its sender. The reply to a sent message goes
 // to the same recipients.
-export const reply = fn((tx, args: ReplyInput): Queued => {
-  const a = parse(ReplyInput, args);
+export const reply = fn(ReplyInput, (tx, a): Queued => {
   const parent = tx.from("messages").select("*").eq("id", a.id).maybeOne();
   if (!parent) throw new Error(`the mailbox has no message ${a.id}`);
 
@@ -190,16 +182,14 @@ export const reply = fn((tx, args: ReplyInput): Queued => {
   });
 });
 
-export const mark_read = fn((tx, args: z.input<typeof MarkReadInput>): void => {
-  const a = parse(MarkReadInput, args);
+export const mark_read = fn(MarkReadInput, (tx, a): void => {
   const changed = tx.from("messages").update({ read: a.read ? 1 : 0 }).eq("id", a.id).run();
   if (changed === 0) throw new Error(`the mailbox has no message ${a.id}`);
 });
 
 // Moves an inbound message to the trash, or back to the inbox. A message in
 // the outbox, in sent or in failed cannot move.
-export const move = fn((tx, args: z.input<typeof MoveInput>): void => {
-  const a = parse(MoveInput, args);
+export const move = fn(MoveInput, (tx, a): void => {
   const changed = tx.from("messages").update({ folder: a.folder }).eq("id", a.id).in("folder", ["inbox", "trash"]).run();
   if (changed === 0) throw new Error(`the mailbox has no inbound message ${a.id}`);
 });
@@ -208,8 +198,7 @@ export const RetryInput = z.object({ id: z.string() });
 
 // Moves a failed message back to the outbox. The alarm sends it again, with
 // a new count of attempts.
-export const retry = fn((tx, args: z.input<typeof RetryInput>): void => {
-  const a = parse(RetryInput, args);
+export const retry = fn(RetryInput, (tx, a): void => {
   const changed = tx
     .from("messages")
     .update({ folder: "outbox", attempts: 0, error: null, due_at: tx.now })

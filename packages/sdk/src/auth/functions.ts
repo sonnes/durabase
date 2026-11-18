@@ -45,12 +45,6 @@ export type Exchanged =
 // An OAuth code works one time, for this time.
 export const OAUTH_CODE_MS = 60_000;
 
-function parse<T extends z.ZodTypeAny>(schema: T, args: unknown): z.output<T> {
-  const r = schema.safeParse(args);
-  if (!r.success) throw new DurabaseError(ErrorCode.InvalidParams, r.error.issues.map((i) => i.message).join("; "));
-  return r.data;
-}
-
 function toUser(row: { id: string; email: string; groups: string }): User {
   return { id: row.id, email: row.email, groups: JSON.parse(row.groups) as string[] };
 }
@@ -59,8 +53,7 @@ const StartInput = z.object({ email: z.string().email(), link_hash: z.string(), 
 
 // Opens a sign-in. Refuses after 5 emails in 1 hour for one address. The
 // codes that the address has stay open.
-export const start = fn((tx, args: z.input<typeof StartInput>) => {
-  const a = parse(StartInput, args);
+export const start = fn(StartInput, (tx, a) => {
   tx.sql("DELETE FROM codes WHERE expires_at < ?", tx.now - HOUR);
   tx.sql("DELETE FROM wrong_codes WHERE since <= ?", tx.now - DAY);
   const [{ n }] = tx.sql<{ n: number }>("SELECT count(*) AS n FROM codes WHERE email = ? AND created_at > ?", a.email, tx.now - HOUR);
@@ -89,8 +82,7 @@ const VerifyInput = z.union([
 //
 // After 20 wrong codes in 24 hours, no code of the address signs in. A link
 // still signs in, because its token has 256 random bits.
-export const verify = fn((tx, args: z.input<typeof VerifyInput>): Verified => {
-  const a = parse(VerifyInput, args);
+export const verify = fn(VerifyInput, (tx, a): Verified => {
   let email: string;
   if ("link_hash" in a) {
     const row = tx.from("codes").select("email", "expires_at").eq("link_hash", a.link_hash).maybeOne();
@@ -147,8 +139,7 @@ const RefreshInput = z.object({
 // client_id is the OAuth client of the session. A browser gives none, so a
 // browser cannot use the refresh token of an OAuth session, and a client
 // cannot use the token of another client.
-export const refresh = fn((tx, args: z.input<typeof RefreshInput>): Refreshed => {
-  const a = parse(RefreshInput, args);
+export const refresh = fn(RefreshInput, (tx, a): Refreshed => {
   const s = tx
     .from("sessions")
     .select("user_id", "counter", "refreshed_at", "not_after", "revoked_at", "client_id", "client_name")
@@ -189,8 +180,7 @@ const GrantInput = z.object({
 // Keeps the hash of an OAuth code. The code works one time, for 1 minute.
 // An "id" code also keeps the grant of the client, so the next sign-in to
 // the client shows no consent page.
-export const oauth_grant = fn((tx, args: z.input<typeof GrantInput>) => {
-  const a = parse(GrantInput, args);
+export const oauth_grant = fn(GrantInput, (tx, a) => {
   tx.sql("DELETE FROM oauth_codes WHERE expires_at <= ?", tx.now);
   tx.from("oauth_codes")
     .insert({ ...a, expires_at: tx.now + OAUTH_CODE_MS })
@@ -200,9 +190,11 @@ export const oauth_grant = fn((tx, args: z.input<typeof GrantInput>) => {
   }
 });
 
+const GrantedInput = z.object({ user_id: z.string(), client_id: z.string() });
+
 // True if the user allowed the OIDC client before.
-export const oauth_granted = fn((tx, args: { user_id: string; client_id: string }): boolean => {
-  const row = tx.from("oauth_grants").select("created_at").eq("user_id", args.user_id).eq("client_id", args.client_id).maybeOne();
+export const oauth_granted = fn(GrantedInput, (tx, a): boolean => {
+  const row = tx.from("oauth_grants").select("created_at").eq("user_id", a.user_id).eq("client_id", a.client_id).maybeOne();
   return row !== null;
 });
 
@@ -218,8 +210,7 @@ const ExchangeInput = z.object({
 
 // Takes an OAuth code. An "access" code opens a session of the client. The
 // code goes also if a check fails, so nobody can try a second verifier.
-export const oauth_exchange = fn((tx, args: z.input<typeof ExchangeInput>): Exchanged => {
-  const a = parse(ExchangeInput, args);
+export const oauth_exchange = fn(ExchangeInput, (tx, a): Exchanged => {
   const code = tx.from("oauth_codes").select("*").eq("code_hash", a.code_hash).maybeOne();
   if (!code) return { ok: false, reason: "the code is not valid" };
   tx.from("oauth_codes").delete().eq("code_hash", a.code_hash).run();
@@ -248,20 +239,23 @@ export const oauth_exchange = fn((tx, args: z.input<typeof ExchangeInput>): Exch
   return { ok: true, kind: "session", user: toUser(user), sid, counter: 0, client_name: code.client_name };
 });
 
-export const sign_out = fn((tx, args: { sid: string }) => {
-  tx.from("sessions").update({ revoked_at: tx.now }).eq("id", args.sid).run();
+const SignOutInput = z.object({ sid: z.string() });
+
+export const sign_out = fn(SignOutInput, (tx, a) => {
+  tx.from("sessions").update({ revoked_at: tx.now }).eq("id", a.sid).run();
 });
 
-export const get_user = fn((tx, args: { id: string }): User | null => {
-  const user = tx.from("users").select("id", "email", "groups").eq("id", args.id).maybeOne();
+const UserInput = z.object({ id: z.string() });
+
+export const get_user = fn(UserInput, (tx, a): User | null => {
+  const user = tx.from("users").select("id", "email", "groups").eq("id", a.id).maybeOne();
   return user ? toUser(user) : null;
 });
 
 const GroupsInput = z.object({ id: z.string(), groups: z.array(z.string().min(1)) });
 
 // The next access token of the user carries the groups.
-export const set_groups = fn((tx, args: z.input<typeof GroupsInput>) => {
-  const a = parse(GroupsInput, args);
+export const set_groups = fn(GroupsInput, (tx, a) => {
   const n = tx.from("users").update({ groups: JSON.stringify(a.groups) }).eq("id", a.id).run();
   if (n === 0) throw new DurabaseError(ErrorCode.InvalidParams, `no user: ${a.id}`);
 });
