@@ -136,7 +136,8 @@ interface Context {
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST",
-  "access-control-allow-headers": "content-type",
+  // An MCP client sends MCP-Protocol-Version with each discovery request.
+  "access-control-allow-headers": "content-type, mcp-protocol-version",
 };
 
 function metadata(request: Request, body: object, maxAge = 3600): Response {
@@ -265,12 +266,10 @@ interface Grant {
   terms: Terms;
 }
 
-// What the kind of a grant decides: the resource of the code, if canAllow
-// applies, and the texts of the consent page, in HTML.
+// What the kind of a grant decides: the resource of the code and the texts of the consent page, in HTML.
 interface Terms {
   kind: GrantKind;
   resource: string | null;
-  adminOnly: boolean;
   title: string;
   what: string;
 }
@@ -288,7 +287,6 @@ function grantOf(ctx: Context, client: Client, scope: string, resource: string |
     return {
       kind: "id",
       resource: null,
-      adminOnly: false,
       title: `${name} wants to know your email`,
       what: `<p>The app <b>${name}</b> of <b>${clientHost}</b> gets your email address. It gets no access to this site.</p>`,
     };
@@ -297,7 +295,6 @@ function grantOf(ctx: Context, client: Client, scope: string, resource: string |
   return {
     kind: "access",
     resource: ctx.resource,
-    adminOnly: true,
     title: `${name} wants to manage ${escape(ctx.url.host)}`,
     what: `<p>The app <b>${name}</b> of <b>${clientHost}</b> asks for admin access: it can read and change each database, user, mailbox and file of this site.</p>`,
   };
@@ -373,7 +370,7 @@ async function browserUser(request: Request, ctx: Context): Promise<{ user: User
 }
 
 function mayAllow(ctx: Context, grant: Grant, user: User): boolean {
-  return !grant.terms.adminOnly || ctx.options.canAllow(user);
+  return grant.terms.kind === "id" || ctx.options.canAllow(user);
 }
 
 async function allowFor(ctx: Context, grant: Grant, user: User, cookies: string[]): Promise<Response> {

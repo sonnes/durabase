@@ -21,7 +21,7 @@ const STATUS: Record<number, number> = {
   [ErrorCode.RateLimited]: 429,
 };
 
-export function statusOf(error: RpcError): number {
+function statusOf(error: RpcError): number {
   return STATUS[error.code] ?? 500;
 }
 

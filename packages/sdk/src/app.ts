@@ -23,8 +23,6 @@ export interface AppEnv {
   // The secret that signs the tokens and the links, or undefined if the
   // Worker has none.
   secret: string | undefined;
-  // The binding of the secret, for the error messages.
-  secretName: string;
   // The error of a call that needs the secret when the Worker has none.
   missingSecret: RpcError;
   realm: string;
@@ -73,7 +71,6 @@ export function appEnv(env: unknown, options: AppOptions = {}): AppEnv {
   const authBinding = options.bindings?.auth ?? BINDINGS.auth;
   return {
     secret,
-    secretName,
     missingSecret: { code: ErrorCode.InternalError, message: `the Worker needs the secret ${secretName}` },
     realm,
     authDO: () => stub<AuthDO>(authBinding, realm),

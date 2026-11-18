@@ -55,7 +55,7 @@ export interface ClientOptions {
   secret?: string;
 }
 
-const DEFAULT_NAME = "db";
+export const DEFAULT_NAME = "db";
 
 interface Http {
   fetch: FetchFn;

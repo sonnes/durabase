@@ -137,7 +137,7 @@ describe("discovery", () => {
     const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "OPTIONS" });
     expect(res.status).toBe(204);
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
-    expect(res.headers.get("access-control-allow-headers")).toBe("content-type");
+    expect(res.headers.get("access-control-allow-headers")).toBe("content-type, mcp-protocol-version");
   });
 
   it("answers HEAD on the metadata with no body", async () => {
