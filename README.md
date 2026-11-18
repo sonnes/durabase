@@ -38,7 +38,7 @@ The package includes the `durabase` CLI. npm installs the binary for your platfo
 
 | Package | Contents |
 |---|---|
-| [`@durabaseio/sdk`](https://www.npmjs.com/package/@durabaseio/sdk) | The client, `database()`, `mailbox()`, `auth()`, `files()`, `serve()`, `fn()`, and the `durabase` command |
+| [`@durabaseio/sdk`](https://www.npmjs.com/package/@durabaseio/sdk) | The client, `database()`, `mailbox()`, `auth()`, `files()`, `serve()`, `studio()`, `mcp()`, `create()`, `fn()`, `limitRequest()`, `receiveEmail()`, `signValue()`, and the `durabase` command |
 | `@durabaseio/cli-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-x64` | The CLI binary for one platform. Do not install these packages yourself. |
 
 The SDK runs in Cloudflare Workers. The Durable Objects need SQLite storage: declare each class in `new_sqlite_classes`.
@@ -104,7 +104,7 @@ This command writes `durabase/migrations/0002_add_orders.sql`. Then it writes `d
 
 - `db diff` writes the types only if `durabase/durabase.gen.ts` exists. In a project without `init`, run `npx durabase gen` one time first.
 - After a change to a function or to `policies.yaml`, run `npx durabase gen`.
-- `gen` refuses a table with the name `rpc` or `batch`, because the REST routes use these names.
+- `gen` and `db diff` refuse a table with the name `rpc` or `batch`, in upper or lower case, because the REST routes use these names.
 - `gen` finds `durabase/functions/index.ts` by itself. For another folder, add `-functions <dir>`. For another output file, add `-out <file>`, and run `gen` after each `db diff`.
 
 ### 4. Write Functions
@@ -283,7 +283,7 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 |---|---|---|
 | `maxBody` | `1000000` | The largest JSON body, in bytes. A larger body gets a 413. An upload has the `maxSize` of its bucket. |
 | `bindings` | `DB`, `AUTH`, `FILES`, `FILES_BUCKET`, `DURABASE_LIMIT` | The names of the bindings: `db`, `auth`, `files`, `filesBucket` and `limit`. |
-| `realm` | `main` | The name of the Auth DO. |
+| `realm` | `main` | The name of the Auth DO. durabase changes it to lower case. |
 | `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
 | `locationHint` | | Where Cloudflare creates a Database DO, on the first call. |
 | `create` | `[]` | The databases, realms and mailboxes to create on the first request of each isolate. |
@@ -308,13 +308,16 @@ curl -X POST 'https://example.com/db/shop/rpc/my_orders' -d '{}'
 | `is` | `is.null`, `is.true` or `is.false`. |
 | `select` | `select=id,state,order_items(product_id)`. An embed has one level. |
 | `order` | `order=created_at.desc,id`. The default direction is `asc`. |
-| `limit`, `offset` | Numbers. Only a `GET` takes them. |
+| `limit`, `offset` | Numbers. |
 | `Prefer` | `return=representation` gives the changed rows. `resolution=ignore-duplicates` skips an inserted row that breaks a key. |
 | A batch | The body is a list of calls, `[{ "method": "insert", "params": { ... } }]`. |
 
 - A filter value stays text. SQLite converts it to the type of the column, so `amount=gte.100` compares numbers.
+- A filter on a column with the name `select`, `order`, `limit` or `offset` has no REST form, because these names are query keys. For this filter, the client over HTTP throws a `TypeError`. The promise rejects, and gives no `{ data, error }`.
+- The client over HTTP also throws a `TypeError` for `neq(column, null)`. For "not null", use a function.
+- A `HEAD` takes the same query as a `GET`. A write refuses `order`, `limit` and `offset` with a 400.
 - A select gives the rows with the header `Content-Range: 0-19/*`. A write gives `Content-Range: */<count>`.
-- An insert answers 201. A write with `return=representation` answers 200 with the rows. Each other write answers 204.
+- An insert answers 201, also with `return=representation`. An update or a delete with `return=representation` answers 200 with the rows. Each other write answers 204.
 - A failed batch gives the error with the field `failed`, the index of the call that failed.
 - An update and a delete need a filter.
 
@@ -328,7 +331,8 @@ An error has an HTTP status and a JSON body with the code of the Durable Object:
 |---|---|
 | 400 | `-32700`, `-32600`, `-32602` |
 | 403 | `-32005` |
-| 404 | `-32601`, `-32007` |
+| 404 | `-32601`, `-32007`, and `-32600` for a path with no route or an unknown realm |
+| 405 | `-32600` for a method that the route does not take. The `Allow` header gives the methods of the route. |
 | 406 | `-32004` |
 | 409 | `-32002`, `-32008` |
 | 422 | `-32003` |
@@ -395,7 +399,8 @@ npx wrangler secret put DURABASE_AUTH_SECRET
 
 - The Worker keeps the session in two HttpOnly cookies, `__Host-durabase-access` and `__Host-durabase-refresh`. Script on the page cannot read them.
 - The access token is an HS256 JWT for 5 minutes, signed with `DURABASE_AUTH_SECRET`. The Worker checks it with no call to a Durable Object. After a sign-out, a copy of the access token works until the 5 minutes end.
-- `serve()`, `signValue()` and `verifyValue()` throw an error for a secret of fewer than 32 characters.
+- `serve()`, `studio()`, `mcp()`, `signValue()` and `verifyValue()` throw an error for a secret of fewer than 32 characters. `serve()`, `studio()` and `mcp()` throw only for a request to one of their own paths.
+- `createClient("files://<bucket>", { env })` also throws for a secret of fewer than 32 characters.
 - When the access token expires, the Worker gets a new one from the Auth DO with the refresh token. A session lasts 30 days.
 - The refresh token of the step before works for 60 seconds more, for two tabs that refresh together. An older refresh token is a copy, so it ends the session.
 - The cookies need HTTPS. A browser accepts them on `http://localhost` and `http://127.0.0.1`, so `wrangler dev` works with no change. On another `http` site, `signInWithOtp` fails, and its message gives the fix: `wrangler dev --local-protocol https`.
@@ -516,7 +521,9 @@ const { data: link } = await printables.createSignedUrl("atlas/india.pdf", { exp
 - A download of a private file needs the `select` rule.
 - Each download has the headers `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`, so an uploaded HTML file cannot run script on the site.
 - An error of `/files` has an HTTP status and the body `{ code, message }`, as on `/db` and `/auth`. The client gives `{ data, error }`.
-- An upload to a name that exists fails, unless `upsert` is true. The bucket refuses a file over `maxSize`, or of a type that is not in `types`.
+- An upload to a name that exists fails with a 409 and `-32008`, unless `upsert` is true. The bucket refuses a file over `maxSize`, or of a type that is not in `types`.
+- A download of a file that does not exist, or with a wrong `?v=`, fails with a 404 and `-32007`.
+- A signed link that is not valid, or that expired, fails with a 403 and `-32005`.
 
 ## Mailbox
 
@@ -621,9 +628,10 @@ To sign in to the studio:
 
 1. Create the realm `auth://main` and the mailbox of its `from` address.
 2. Set the secret `DURABASE_ADMINS` to the email addresses of the admins, divided by commas.
-3. Open `/_durabase`, and sign in with the code from the email.
+3. Put `serve()` in the `fetch` of the Worker, with the same `realm` as `studio()`. The page signs in through the routes `/auth/<realm>/otp`, `/verify` and `/logout` of `serve()`.
+4. Open `/_durabase`, and sign in with the code from the email.
 
-When an address in `DURABASE_ADMINS` signs in, the studio adds the user to the group `admin`. Each user in this group is an admin. The studio runs each call of an admin as the service role, so the policies do not apply. It refuses a call from another origin.
+When an address in `DURABASE_ADMINS` signs in, the studio adds the user to the group `admin`. This change writes an audit row with the action `groups` and the path `users/<id>`. Each user in this group is an admin. The studio runs each call of an admin as the service role, so the policies do not apply. It refuses a call from another origin.
 
 | Page | Shows |
 |---|---|
@@ -689,12 +697,21 @@ Each tool is one admin action. The tools run as the service role, so the policie
 | `files` | `list`, `get_url`, `remove` |
 | `audit` | `list` |
 
-- Each tool has a JSON Schema for its arguments, and the hints `readOnlyHint` and `destructiveHint`.
+- Each tool has a JSON Schema for its arguments, and the hints `readOnlyHint`, `destructiveHint` and `idempotentHint`. `openWorldHint` is `false` for each tool.
 - `rows.update` and `rows.delete` need a `where`. Each write gives the changed rows.
 - `functions.call` calls a public or a private function.
 - Each change writes an audit row with the email of the admin and the name of the client, such as `Claude`.
-- The resources are the URIs of the app, such as `db://shop` and `db://shop/orders`. A read gives JSON.
 - The server speaks only MCP `2026-07-28`, over Streamable HTTP with no session. A request of another version gets the error `-32022`.
+
+The resources are the URIs of the app. `resources/list` gives one URI for each name from `databases.list`, `realms.list`, `mailboxes.list` and `buckets.list`. A read gives the JSON of one action:
+
+| URI | A read gives |
+|---|---|
+| `db://<name>`, `auth://<realm>` | `databases.describe`: the tables and the schema |
+| `db://<name>/<table>` | `rows.select`: the rows |
+| `mail://<address>` | `messages.list` |
+| `files://<bucket>` | `files.list` |
+| Each other URI | The MCP error `-32002`, resource not found |
 
 ### OAuth
 
@@ -702,7 +719,7 @@ The Auth DO is the OAuth 2.1 server of the MCP client. The client finds it from 
 
 | Route | Does |
 |---|---|
-| `GET /.well-known/oauth-protected-resource/mcp` | Names `/mcp` and its authorization server |
+| `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-protected-resource` | Names `/mcp` and its authorization server |
 | `GET /.well-known/oauth-authorization-server` | The endpoints and the methods of the server |
 | `GET`, `POST /oauth/authorize` | The consent page |
 | `POST /oauth/token` | Gives tokens for a code or a refresh token |
@@ -712,9 +729,15 @@ The Auth DO is the OAuth 2.1 server of the MCP client. The client finds it from 
 - A `redirect_uri` must be in the client document. A redirect to `localhost` or `127.0.0.1` can have any port, and the consent page shows a warning for it.
 - Each client uses PKCE with `S256`, and has no client secret.
 - Only an admin can allow a client. The consent page signs the admin in with the email code.
+- A consent `POST` with no `Origin` header, or with the origin of another site, gets a 403.
 - The access token lasts 1 hour, and works only at `/mcp`. A browser session token does not work at `/mcp`, and an MCP token does not work at `/db`.
 - Each refresh gives a new refresh token. A refresh token works only for its client. Each refresh checks the admin again.
+- If the user is not an admin any more, the refresh fails with `invalid_grant`, and the server signs out the session. That refresh token does not work again.
 - `sessions.revoke` stops the refresh token of a client. Its access token works until the hour ends.
+- The metadata routes take `GET` and `HEAD`. Another method gets a 405 with `Allow: GET, HEAD`.
+- `/oauth/token` takes only `POST`, and `/oauth/authorize` takes `GET` and `POST`. Another method gets a 405 with an `Allow` header.
+- The metadata routes and `/oauth/token` answer `OPTIONS` with a 204 and the CORS headers. The only request header that CORS allows is `content-type`.
+- If the Worker has no `DURABASE_AUTH_SECRET`, `mcp()` serves no OAuth route.
 
 `mcp()` takes `databases`, `realms`, `mailboxes`, `realm`, `secret`, `admins` and `bindings`, as `studio()` does. It also takes these options:
 
@@ -738,6 +761,8 @@ A client that asks for the scopes `openid email` gets an OIDC ID token with the 
    ```
 
 - `/.well-known/openid-configuration` and `/.well-known/jwks.json` describe the server and the public key.
+- If the Worker has no `OIDC_SIGNING_KEY`, a request with the scope `openid` fails with `invalid_scope`.
+- A request with the scope `openid` and a `resource` fails with `invalid_target`.
 - Each user of the realm can sign in. The group `admin` is not necessary.
 - The ID token lasts 5 minutes, and has the claims `iss`, `sub`, `aud`, `email`, `email_verified` and `nonce`. The client gets no refresh token, and its access token works at no route.
 - The first sign-in to a client shows Allow and Deny. The next sign-in of the same user goes back to the client with no page.
