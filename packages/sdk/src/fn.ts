@@ -2,6 +2,7 @@
 // It gets tx, which reads and writes rows with no await. If the function
 // throws, SQLite rolls back all its writes.
 
+import type { z } from "zod";
 import type { Auth } from "./caller";
 import { DurabaseError, ErrorCode, type RowsResult } from "./protocol";
 import { Query, type TxTable } from "./query";
@@ -30,6 +31,9 @@ export interface DurabaseFunction<A, R> {
   // A public function answers callers over HTTP. A private function answers
   // only code with a binding to the DO.
   readonly public: boolean;
+  // The schema of the arguments. With it, the DO parses the arguments before
+  // the call, and functions() gives their JSON Schema.
+  readonly args?: z.ZodType;
   readonly handler: (tx: Tx<any>, args: A) => R;
 }
 
@@ -38,15 +42,22 @@ export interface DurabaseFunction<A, R> {
 //   export const fn = createFn<Tables>();
 //   export default fn((tx, args: { id: string }) => tx.from("orders").select("state").eq("id", args.id).one());
 //
-// fn.public() makes a function that callers over HTTP can call.
+// fn.public() makes a function that callers over HTTP can call. A zod
+// schema before the handler checks the arguments:
+//
+//   export const pay = fn(z.object({ id: z.string() }), (tx, a) => ...);
 export function createFn<T extends TablesShape>() {
-  const make =
-    (isPublic: boolean) =>
-    <A = void, R = unknown>(handler: (tx: Tx<T>, args: A) => R): DurabaseFunction<A, R> => ({
-      [BRAND]: true,
-      public: isPublic,
-      handler: handler as (tx: Tx<any>, args: A) => R,
-    });
+  function make(isPublic: boolean) {
+    function define<S extends z.ZodType, R = unknown>(args: S, handler: (tx: Tx<T>, args: z.output<S>) => R): DurabaseFunction<z.input<S>, R>;
+    function define<A = void, R = unknown>(handler: (tx: Tx<T>, args: A) => R): DurabaseFunction<A, R>;
+    function define(first: unknown, second?: unknown): DurabaseFunction<unknown, unknown> {
+      const hasSchema = typeof second === "function";
+      const handler = (hasSchema ? second : first) as (tx: Tx<any>, args: unknown) => unknown;
+      const out: DurabaseFunction<unknown, unknown> = { [BRAND]: true, public: isPublic, handler };
+      return hasSchema ? { ...out, args: first as z.ZodType } : out;
+    }
+    return define;
+  }
   return Object.assign(make(false), { public: make(true) });
 }
 

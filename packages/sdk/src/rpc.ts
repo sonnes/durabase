@@ -2,6 +2,7 @@
 // runs in one SQLite transaction. If a call in a batch fails, SQLite rolls
 // back the full batch.
 
+import { z } from "zod";
 import type { Auth } from "./caller";
 import { isFunction, TxQuery, type DurabaseFunction, type Tx } from "./fn";
 import {
@@ -167,9 +168,10 @@ function dispatch(ctx: Context, call: Call): unknown {
     throw new DurabaseError(ErrorCode.MethodNotFound, `unknown function: ${name}`);
   }
 
+  const args = f.args ? parseArgs(f.args, call.params) : call.params;
   let result: unknown;
   try {
-    result = f.handler(makeTx(ctx), call.params);
+    result = f.handler(makeTx(ctx), args);
   } catch (error) {
     if (error instanceof DurabaseError) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -187,6 +189,32 @@ function dispatch(ctx: Context, call: Call): unknown {
     );
   }
   return result;
+}
+
+// The arguments of a function with a zod schema. A mismatch is InvalidParams,
+// with the path and the message of each issue.
+function parseArgs(schema: z.ZodType, params: unknown): unknown {
+  const r = schema.safeParse(params ?? {});
+  if (r.success) return r.data;
+  const messages = r.error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message));
+  throw new DurabaseError(ErrorCode.InvalidParams, messages.join("; "), {
+    issues: r.error.issues.map((i) => ({ path: i.path.map(String), message: i.message })),
+  });
+}
+
+// The name, the access and the JSON Schema of the arguments of each function.
+export function listFunctions(functions: Context["functions"]): FunctionInfo[] {
+  return [...functions].map(([name, f]) => {
+    const info: FunctionInfo = { name, public: f.public };
+    if (f.args) info.args = z.toJSONSchema(f.args, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+    return info;
+  });
+}
+
+export interface FunctionInfo {
+  name: string;
+  public: boolean;
+  args?: Record<string, unknown>;
 }
 
 function makeTx(ctx: Context): Tx {

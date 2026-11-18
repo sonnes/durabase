@@ -9,7 +9,7 @@ import { SERVICE, type Auth } from "./caller";
 import { migrate, MIGRATIONS_TABLE, type Migration } from "./migrate";
 import { parsePolicies, Policies, type Policy } from "./policy";
 import { DurabaseError, ErrorCode, type RpcError, type RpcResponse } from "./protocol";
-import { collectFunctions, handle, type Context, type Rows } from "./rpc";
+import { collectFunctions, handle, listFunctions, type Context, type FunctionInfo, type Rows } from "./rpc";
 import { loadSchema, quote, type Schema } from "./schema";
 import { auditLog, record, type AuditOptions, type AuditRow } from "./audit";
 import { notCreated, readFlag, writeFlag } from "./flag";
@@ -52,6 +52,9 @@ export interface DatabaseRpc {
   // The tables, their columns and row counts, the size and the version of
   // the schema. The studio reads it.
   describe(): Promise<Described>;
+  // The functions, with the JSON Schema of the arguments of each function
+  // that has a zod schema.
+  functions(): Promise<FunctionInfo[]>;
 }
 
 export interface ColumnInfo {
@@ -136,6 +139,10 @@ export function database(options: BaseOptions) {
       });
       const version = sql.exec<{ v: number | null }>(`SELECT max(version) AS v FROM ${MIGRATIONS_TABLE}`).one().v ?? 0;
       return { tables, size: sql.databaseSize, version, writable: (options.rows ?? "all") === "all" };
+    }
+
+    async functions(): Promise<FunctionInfo[]> {
+      return listFunctions(functions);
     }
 
     async erase(): Promise<boolean> {

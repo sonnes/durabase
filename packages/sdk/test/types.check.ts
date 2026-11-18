@@ -50,3 +50,9 @@ const media: FilesClient = createClient("files://media", { env: workerEnv, origi
 void media;
 // @ts-expect-error the env is not the second argument
 createClient("db://shop", workerEnv, {});
+
+// A function with a zod schema takes the input type of the schema: by has a
+// default, so it is optional.
+void db.rpc("add_counter", { name: "a" });
+// @ts-expect-error name must be a string.
+void db.rpc("add_counter", { name: 1 });

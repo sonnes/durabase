@@ -70,17 +70,25 @@ describe("the admin check", () => {
 describe("create and remove", () => {
   it("creates and removes a database, and the audit log names the admin", async () => {
     const cookie = await admin();
-    const uri = `db://${crypto.randomUUID()}`;
-    expect((await call(cookie, "create", { uri })).result).toEqual({ created: true });
+    const database = crypto.randomUUID();
+    const uri = `db://${database}`;
+    expect((await call(cookie, "databases.create", { database })).result).toEqual({ created: true });
     const audit = await call<{ actor: string; action: string }[]>(cookie, "audit.list", { uri });
     expect(audit.result?.map((a) => [a.actor, a.action])).toEqual([["ops@shop.example", "create"]]);
-    expect((await call(cookie, "remove", { uri })).result).toEqual({ removed: true });
-    expect((await call(cookie, "db.describe", { uri })).error?.code).toBe(ErrorCode.NotFound);
+    expect((await call(cookie, "databases.remove", { database })).result).toEqual({ removed: true });
+    expect((await call(cookie, "databases.describe", { database })).error?.code).toBe(ErrorCode.NotFound);
   });
 
-  it("gives the error of a bad URI", async () => {
-    const out = await call(await admin(), "create", { uri: "files://media" });
-    expect(out.error?.code).toBe(ErrorCode.InvalidParams);
+  it("gives the error of a bad name, and of a missing argument", async () => {
+    const bad = await call(await admin(), "databases.create", { database: "Not a name!" });
+    expect(bad.error?.code).toBe(ErrorCode.InvalidParams);
+    const missing = await call(await admin(), "databases.create", {});
+    expect(missing.error).toEqual({ code: ErrorCode.InvalidParams, message: "database: Invalid input: expected string, received undefined" });
+  });
+
+  it("gives the error of an unknown action", async () => {
+    const out = await call(await admin(), "db.rows", {});
+    expect(out.error).toEqual({ code: ErrorCode.MethodNotFound, message: "unknown action: db.rows" });
   });
 });
 
@@ -101,7 +109,7 @@ describe("the database section", () => {
   it("describes the tables, with their columns, keys and row counts", async () => {
     const { uri, db } = await fresh();
     await db.from("counters").insert({ name: "a", value: 1 });
-    const out = await call(await admin(), "db.describe", { uri });
+    const out = await call(await admin(), "databases.describe", { database: uri });
     const counters = out.result.tables.find((t: { name: string }) => t.name === "counters");
     expect(counters).toMatchObject({ rows: 1, key: ["name"] });
     expect(counters.columns.map((c: { name: string }) => c.name)).toEqual(["name", "value"]);
@@ -117,7 +125,7 @@ describe("the database section", () => {
       { name: "b", value: 2 },
       { name: "c", value: 3 },
     ]);
-    const out = await call(await admin(), "db.rows", { uri, table: "counters", limit: 2, offset: 1 });
+    const out = await call(await admin(), "rows.select", { database: uri, table: "counters", limit: 2, offset: 1 });
     expect(out.result).toEqual([
       { name: "b", value: 2 },
       { name: "c", value: 3 },
@@ -127,24 +135,31 @@ describe("the database section", () => {
   it("inserts, updates and deletes a row, with an audit row for each", async () => {
     const { uri, db } = await fresh();
     const cookie = await admin();
-    expect((await call(cookie, "db.insert", { uri, table: "counters", row: { name: "a", value: 1 } })).error).toBeUndefined();
-    expect((await call(cookie, "db.update", { uri, table: "counters", key: { name: "a" }, set: { value: 5 } })).result).toEqual({ count: 1 });
+    const where = { name: { eq: "a" } };
+    expect((await call(cookie, "rows.insert", { database: uri, table: "counters", rows: [{ name: "a", value: 1 }] })).result).toEqual({
+      rows: [{ name: "a", value: 1 }],
+      count: 1,
+    });
+    expect((await call(cookie, "rows.update", { database: uri, table: "counters", where, set: { value: 5 } })).result).toEqual({
+      rows: [{ name: "a", value: 5 }],
+      count: 1,
+    });
     expect((await db.from("counters").select("value")).data).toEqual([{ value: 5 }]);
-    expect((await call(cookie, "db.delete", { uri, table: "counters", key: { name: "a" } })).result).toEqual({ count: 1 });
+    expect((await call(cookie, "rows.delete", { database: uri, table: "counters", where })).result).toMatchObject({ count: 1 });
     expect((await db.from("counters").select("value")).data).toEqual([]);
     const audit = await call<{ action: string; path: string; detail: string }[]>(cookie, "audit.list", { uri, path: "counters" });
     expect(audit.result?.map((a) => a.action)).toEqual(["delete", "update", "insert"]);
-    expect(JSON.parse(audit.result![1].detail)).toEqual({ key: { name: "a" }, set: { value: 5 } });
+    expect(JSON.parse(audit.result![1].detail)).toEqual({ where, set: { value: 5 } });
   });
 
-  it("refuses an update with no key", async () => {
+  it("refuses an update with no where", async () => {
     const { uri } = await fresh();
-    const out = await call(await admin(), "db.update", { uri, table: "counters", key: {}, set: { value: 5 } });
+    const out = await call(await admin(), "rows.update", { database: uri, table: "counters", where: {}, set: { value: 5 } });
     expect(out.error?.code).toBe(ErrorCode.InvalidParams);
   });
 
   it("refuses a row write to a mailbox, which accepts select only", async () => {
-    const out = await call(await admin(), "db.insert", { uri: "mail://orders@shop.example", table: "messages", row: { id: "x" } });
+    const out = await call(await admin(), "rows.insert", { database: "mail://orders@shop.example", table: "messages", rows: [{ id: "x" }] });
     expect(out.error).toBeDefined();
   });
 });
@@ -160,8 +175,8 @@ describe("the auth section", () => {
       state.storage.sql.exec("INSERT INTO sessions (id, user_id, refreshed_at, not_after, created_at) VALUES (?, ?, ?, ?, ?)", sid, id, now, now + 1e9, now);
     });
     const cookie = await admin();
-    expect((await call(cookie, "auth.revoke", { uri: "auth://main", sid })).error).toBeUndefined();
-    expect((await call(cookie, "auth.groups", { uri: "auth://main", id, groups: ["staff"] })).error).toBeUndefined();
+    expect((await call(cookie, "sessions.revoke", { sid })).error).toBeUndefined();
+    expect((await call(cookie, "users.set_groups", { realm: "main", id, groups: ["staff"] })).error).toBeUndefined();
     const row = await runInDurableObject(stub, (_i, state) => ({
       revoked: state.storage.sql.exec<{ r: number | null }>("SELECT revoked_at AS r FROM sessions WHERE id = ?", sid).one().r,
       groups: state.storage.sql.exec<{ g: string }>("SELECT groups AS g FROM users WHERE id = ?", id).one().g,
@@ -181,7 +196,7 @@ describe("the mail section", () => {
         id, id, Date.now(),
       );
     });
-    const out = await call(await admin(), "mail.retry", { uri: "mail://orders@shop.example", id });
+    const out = await call(await admin(), "messages.retry", { mailbox: "orders@shop.example", id });
     expect(out.error).toBeUndefined();
     const mail = createClient<Mailbox>("mail://orders@shop.example", { env });
     const { data } = await mail.from("messages").select("folder", "attempts", "error").eq("id", id);
@@ -195,7 +210,7 @@ describe("the files section", () => {
     const name = `${crypto.randomUUID()}.txt`;
     const media = createClient("files://media", { env });
     expect((await media.upload(name, "hi", { contentType: "text/plain" })).error).toBeNull();
-    const buckets = await call(cookie, "files.buckets");
+    const buckets = await call(cookie, "buckets.list");
     expect(buckets.result.map((b: { name: string }) => b.name)).toEqual(["media", "printables"]);
     const list = await call<{ name: string }[]>(cookie, "files.list", { bucket: "media", prefix: name });
     expect(list.result?.map((f) => f.name)).toEqual([name]);

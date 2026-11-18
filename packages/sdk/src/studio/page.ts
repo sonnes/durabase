@@ -195,7 +195,7 @@ function picker(scheme, uri, section) {
   const removeIt = () => run(async () => {
     const typed = prompt("This erases all data and the audit log of " + uri + ". Type the URI to remove it.");
     if (typed !== uri) return;
-    await rpc("remove", { uri });
+    await uriCall("remove", uri);
     toast("Removed " + uri);
     render();
   });
@@ -205,9 +205,24 @@ function picker(scheme, uri, section) {
     uri ? h("button.danger", { onclick: removeIt }, "Remove") : null);
 }
 
+// databases.create, realms.create or mailboxes.create, from the scheme of the URI.
+function uriCall(verb, uri) {
+  const [scheme, name] = uri.split("://");
+  if (scheme === "db") return rpc("databases." + verb, { database: name });
+  if (scheme === "auth") return rpc("realms." + verb, { realm: name });
+  if (scheme === "mail") return rpc("mailboxes." + verb, { mailbox: name });
+  return Promise.reject(new Error("not a URI of a database, a realm or a mailbox: " + uri));
+}
+
+// A where with an eq filter for each column of the key of a row.
+function keyWhere(table, row) {
+  const key = keyOf(table, row);
+  return Object.fromEntries(Object.entries(key).map(([k, v]) => [k, { eq: v }]));
+}
+
 function createIt(uri) {
   return run(async () => {
-    const out = await rpc("create", { uri });
+    const out = await uriCall("create", uri);
     toast(out.created ? "Created " + uri : uri + " exists");
     const section = uri.startsWith("db://") ? "database" : uri.split("://")[0];
     go(section, { uri });
@@ -261,7 +276,7 @@ const VIEWS = {
     const head = [h("h1", {}, "Database"), h("p.sub", {}, "Browse and edit the rows of one database. Type auth:// or mail:// to read those tables."),
       picker(uri.split("://")[0] || "db", uri, "database")];
     if (!uri) return [...head, h("div.empty", {}, "Type the name of a database, then open or create it.")];
-    const info = await rpc("db.describe", { uri });
+    const info = await rpc("databases.describe", { database: uri });
     const table = info.tables.find((t) => t.name === q.get("table")) || info.tables[0];
     const offset = Number(q.get("offset") || 0);
     head.push(h("div.bar.stats", {}, h("span", {}, "Size " + bytes(info.size)), h("span", {}, "Schema version " + info.version),
@@ -272,7 +287,7 @@ const VIEWS = {
     if (!table) return [...head, h("div.empty", {}, "This database has no tables.")];
     const editable = info.writable && !table.key.includes("rowid");
     const order = table.key.includes("rowid") ? undefined : table.key.map((k) => [k, "asc"]);
-    const rows = await rpc("db.rows", { uri, table: table.name, limit: PAGE, offset, order });
+    const rows = await rpc("rows.select", { database: uri, table: table.name, limit: PAGE, offset, order });
     const edit = (row) => rowDialog(uri, table, row, editable);
     return [...head, h("div.split", {}, tables, h("div.card", {},
       h("div.bar", { style: "padding:8px 10px;margin:0;border-bottom:1px solid var(--line)" },
@@ -286,7 +301,8 @@ const VIEWS = {
     const uri = q.get("uri") || known("auth")[0] || "auth://" + CONFIG.realm;
     current = uri;
     const offset = Number(q.get("offset") || 0);
-    const users = await rpc("db.rows", { uri, table: "users", limit: PAGE, offset, order: [["created_at", "desc"]] });
+    const realm = uri.split("://")[1];
+    const users = await rpc("users.list", { realm, limit: PAGE, offset });
     const userId = q.get("user");
     const user = users.find((u) => u.id === userId);
     const out = [h("h1", {}, "Auth"), h("p.sub", {}, "The users and sessions of one realm."),
@@ -299,15 +315,15 @@ const VIEWS = {
       ], users, { onclick: (u) => go("auth", { uri, user: u.id }), empty: "No users yet." }),
       pager(offset, users.length, (o) => go("auth", { uri, offset: o })))];
     if (user) {
-      const sessions = await rpc("db.rows", { uri, table: "sessions", where: { user_id: { eq: user.id } }, limit: 100, order: [["created_at", "desc"]] });
+      const sessions = await rpc("sessions.list", { realm, user_id: user.id, limit: 100 });
       const groups = h("input.mono", { value: JSON.parse(user.groups).join(", "), size: 30 });
       const saveGroups = () => run(async () => {
         const list = groups.value.split(",").map((s) => s.trim()).filter(Boolean);
-        await rpc("auth.groups", { uri, id: user.id, groups: list });
+        await rpc("users.set_groups", { realm, id: user.id, groups: list });
         toast("Saved the groups. The next access token of the user carries them.");
         render();
       });
-      const revoke = (s) => run(async () => { await rpc("auth.revoke", { uri, sid: s.id }); toast("Revoked the session"); render(); });
+      const revoke = (s) => run(async () => { await rpc("sessions.revoke", { realm, sid: s.id }); toast("Revoked the session"); render(); });
       out.push(h("h1", { style: "margin-top:20px" }, user.email),
         h("div.bar", {}, h("span.dim", {}, "Groups"), groups, h("button", { onclick: saveGroups }, "Save")),
         h("div.card", {}, grid([
@@ -329,10 +345,11 @@ const VIEWS = {
       picker("mail", uri, "mail")];
     if (!uri) return [...head, h("div.empty", {}, "Type the address of a mailbox, then open or create it.")];
     const offset = Number(q.get("offset") || 0);
-    const rows = await rpc("db.rows", { uri, table: "messages", where: { folder: { eq: folder } }, limit: PAGE, offset, order: [["created_at", "desc"]] });
+    const mailbox = uri.split("://")[1];
+    const rows = await rpc("messages.list", { mailbox, folder, limit: PAGE, offset });
     const open = q.get("id");
-    const msg = rows.find((m) => m.id === open);
-    const retry = (m) => run(async () => { await rpc("mail.retry", { uri, id: m.id }); toast("Moved to the outbox. The alarm sends it."); go("mail", { uri, folder: "outbox" }); });
+    const msg = rows.some((m) => m.id === open) ? await rpc("messages.get", { mailbox, id: open }) : undefined;
+    const retry = (m) => run(async () => { await rpc("messages.retry", { mailbox, id: m.id }); toast("Moved to the outbox. The alarm sends it."); go("mail", { uri, folder: "outbox" }); });
     return [...head,
       h("div.bar", {}, ["inbox", "outbox", "sent", "failed", "trash"].map((f) =>
         h("button" + (f === folder ? ".pri" : ""), { onclick: () => go("mail", { uri, folder: f }) }, f))),
@@ -349,7 +366,7 @@ const VIEWS = {
   },
 
   async files(q) {
-    const buckets = await rpc("files.buckets");
+    const buckets = await rpc("buckets.list");
     const bucket = q.get("bucket") || (buckets[0] || {}).name;
     const head = [h("h1", {}, "Files"), h("p.sub", {}, "The files of each bucket. R2 keeps the bytes.")];
     if (!bucket) return [...head, h("div.empty", {}, "The Worker has no buckets.")];
@@ -423,12 +440,12 @@ function rowDialog(uri, table, row, editable) {
     if (isNew) {
       const r = {};
       for (const c of table.columns) if (inputs[c.name].value !== "") r[c.name] = value(c);
-      await rpc("db.insert", { uri, table: table.name, row: r });
+      await rpc("rows.insert", { database: uri, table: table.name, rows: [r] });
     } else {
       const set = {};
       for (const c of table.columns) if (!table.key.includes(c.name) && fmt(row[c.name]) !== inputs[c.name].value) set[c.name] = value(c);
       if (!Object.keys(set).length) return close();
-      await rpc("db.update", { uri, table: table.name, key: keyOf(table, row), set });
+      await rpc("rows.update", { database: uri, table: table.name, where: keyWhere(table, row), set });
     }
     toast("Saved");
     close();
@@ -436,7 +453,7 @@ function rowDialog(uri, table, row, editable) {
   });
   const del = () => run(async () => {
     if (!confirm("Delete this row?")) return;
-    await rpc("db.delete", { uri, table: table.name, key: keyOf(table, row) });
+    await rpc("rows.delete", { database: uri, table: table.name, where: keyWhere(table, row) });
     toast("Deleted");
     close();
     render();

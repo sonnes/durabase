@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { fn } from "./fn";
 
 // Writes an order and its items, with the next order number.
@@ -48,4 +49,16 @@ export const whoami = fn.public((tx) => tx.auth);
 // Throws an error that is not a DurabaseError. Callers over HTTP can call it.
 export const public_fail = fn.public(() => {
   throw new Error("secret detail");
+});
+
+// A function with a zod schema of its arguments. The DO checks the arguments,
+// and functions() gives the JSON Schema.
+export const add_counter = fn.public(z.object({ name: z.string().min(1), by: z.number().int().default(1) }), (tx, a) => {
+  const [{ value }] = tx.sql<{ value: number }>(
+    `INSERT INTO counters (name, value) VALUES (?, ?)
+     ON CONFLICT (name) DO UPDATE SET value = value + excluded.value RETURNING value`,
+    a.name,
+    a.by,
+  );
+  return { value };
 });

@@ -49,7 +49,7 @@ const Headers = z
   .record(z.string(), Line.max(2048))
   .refine((h) => Object.keys(h).every(allowedHeader), "a header must be a List-* header, Precedence, Auto-Submitted or X-*");
 
-const SendInput = z
+export const SendInput = z
   .object({
     to: z.union([Address, z.array(Address).min(1)]),
     cc: z.array(Address).optional(),
@@ -66,7 +66,7 @@ const SendInput = z
   .refine((a) => a.text !== undefined || a.html !== undefined, "a message needs text or html");
 export type SendInput = z.input<typeof SendInput>;
 
-const ReplyInput = z
+export const ReplyInput = z
   .object({
     id: z.string(),
     text: z.string().optional(),
@@ -78,8 +78,8 @@ const ReplyInput = z
   .refine((a) => a.text !== undefined || a.html !== undefined, "a message needs text or html");
 export type ReplyInput = z.input<typeof ReplyInput>;
 
-const MarkReadInput = z.object({ id: z.string(), read: z.boolean() });
-const MoveInput = z.object({ id: z.string(), folder: z.enum(["inbox", "trash"]) });
+export const MarkReadInput = z.object({ id: z.string(), read: z.boolean() });
+export const MoveInput = z.object({ id: z.string(), folder: z.enum(["inbox", "trash"]) });
 
 function parse<T extends z.ZodTypeAny>(schema: T, args: unknown): z.output<T> {
   const r = schema.safeParse(args);
@@ -204,7 +204,7 @@ export const move = fn((tx, args: z.input<typeof MoveInput>): void => {
   if (changed === 0) throw new Error(`the mailbox has no inbound message ${a.id}`);
 });
 
-const RetryInput = z.object({ id: z.string() });
+export const RetryInput = z.object({ id: z.string() });
 
 // Moves a failed message back to the outbox. The alarm sends it again, with
 // a new count of attempts.

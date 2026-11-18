@@ -1,7 +1,7 @@
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { createClient, migrate } from "../src";
+import { createClient, migrate, type DatabaseRpc } from "../src";
 import type { Database } from "./durabase.gen";
 import { migrations } from "./durabase.gen";
 import { created } from "./create";
@@ -267,5 +267,39 @@ describe("the /db/<name> routes", () => {
     const db = createClient<Database>("db://http", { origin: "https://test", fetch: (i, init) => SELF.fetch(i, init) });
     const { data } = await db.rpc("whoami");
     expect(data).toEqual({ role: "anon" });
+  });
+});
+
+describe("a function with a zod schema", () => {
+  const db = () => created(env.DB, "db", crypto.randomUUID()).then((name) => createClient<Database>(`db://${name}`, { env }));
+
+  it("gets the parsed arguments, with the defaults", async () => {
+    const client = await db();
+    expect((await client.rpc("add_counter", { name: "a" })).data).toEqual({ value: 1 });
+    expect((await client.rpc("add_counter", { name: "a", by: 5 })).data).toEqual({ value: 6 });
+  });
+
+  it("refuses arguments that do not match", async () => {
+    const client = await db();
+    const { error } = await client.rpc("add_counter", { name: "" } as never);
+    expect(error).toMatchObject({ code: -32602, message: "name: Too small: expected string to have >=1 characters" });
+  });
+
+  it("lists each function, with the JSON Schema of its arguments", async () => {
+    const name = await created(env.DB, "db", crypto.randomUUID());
+    const stub = env.DB.get(env.DB.idFromName(name)) as unknown as DatabaseRpc;
+    const list = await stub.functions();
+    expect(list.find((f) => f.name === "whoami")).toEqual({ name: "whoami", public: true });
+    expect(list.find((f) => f.name === "noop")).toEqual({ name: "noop", public: false });
+    expect(list.find((f) => f.name === "add_counter")).toEqual({
+      name: "add_counter",
+      public: true,
+      args: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { name: { type: "string", minLength: 1 }, by: { type: "integer", default: 1, minimum: expect.any(Number), maximum: expect.any(Number) } },
+        required: ["name"],
+      },
+    });
   });
 });

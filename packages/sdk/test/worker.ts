@@ -1,8 +1,8 @@
 // The test Worker: the Database DO with the test schema and functions, the
-// Mailbox DO, the Auth DO, the Files DO, the studio, and the durabase routes
-// of serve().
+// Mailbox DO, the Auth DO, the Files DO, the studio, the MCP server, and the
+// durabase routes of serve().
 
-import { auth, database, files, mailbox, serve, studio } from "../src";
+import { auth, database, files, mailbox, mcp, serve, studio } from "../src";
 import { migrations, policies } from "./durabase.gen";
 import * as functions from "./functions";
 
@@ -19,6 +19,9 @@ export const Files = files({
 
 export default {
   async fetch(request: Request, env: Cloudflare.Env) {
-    return (await studio(request, env, { databases: ["http", "session"], mailboxes: ["orders@shop.example"] })) ?? (await serve(request, env)) ?? new Response("not found", { status: 404 });
+    const admin = { databases: ["http", "session"], mailboxes: ["orders@shop.example"] };
+    return (
+      (await studio(request, env, admin)) ?? (await mcp(request, env, admin)) ?? (await serve(request, env)) ?? new Response("not found", { status: 404 })
+    );
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

@@ -1,5 +1,6 @@
 export { createClient, DurabaseClient, type ClientOptions, type Target } from "./client";
 export { database, type ColumnInfo, type DatabaseOptions, type DatabaseRpc, type Described, type TableSummary } from "./database";
+export type { FunctionInfo } from "./rpc";
 export { createFn, fn, type DurabaseFunction, type FunctionsOf, type Tx } from "./fn";
 export { migrate, type Migration } from "./migrate";
 export { DurabaseError, ErrorCode, type RpcError, type RpcRequest, type RpcResponse } from "./protocol";
@@ -22,3 +23,5 @@ export { receiveEmail, type Attachment, type Envelope, type ReceiveOptions } fro
 export { create, remove, type CreateError, type CreateOptions, type Created, type Removed } from "./create";
 export type { AuditOptions, AuditRow } from "./audit";
 export { studio, type StudioOptions } from "./studio/studio";
+export { mcp, MCP_VERSION, type McpOptions } from "./mcp";
+export { ACTIONS, type Action as AdminAction, type AdminOptions } from "./admin/catalog";
