@@ -6,6 +6,7 @@ import { SERVICE, type Auth } from "../caller";
 import { ErrorCode, type RpcError } from "../protocol";
 import { signFile } from "../auth/tokens";
 import { FILES_DO } from "../names";
+import { filePath } from "../uri";
 import type { FileRow, FilesDO, Outcome } from "./files";
 
 export interface FilesBindings {
@@ -54,10 +55,6 @@ export function r2Key(bucket: string, name: string, version: string): string {
 }
 
 // The path of a file in a URL: /files/media/avatars/asha.jpg
-export function filePath(bucket: string, name: string): string {
-  return `/files/${encodeURIComponent(bucket)}/${name.split("/").map(encodeURIComponent).join("/")}`;
-}
-
 export interface Uploaded {
   name: string;
   version: string;

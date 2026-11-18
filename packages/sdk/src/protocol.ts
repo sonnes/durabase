@@ -162,3 +162,11 @@ export type RpcResponse =
 
 // A batch is an array. The DO runs the full array in one transaction.
 export type RpcBody = RpcRequest | RpcRequest[];
+
+// The error of each call in a batch after the call at index failed.
+export function rolledBack(failed: number): RpcError {
+  return { code: ErrorCode.BatchRolledBack, message: `rolled back, because call ${failed} of the batch failed`, data: { failed } };
+}
+
+// Sends one call or one batch to a Database DO, over its binding or over HTTP.
+export type Transport = (body: RpcBody) => Promise<RpcResponse | RpcResponse[] | undefined>;

@@ -1,6 +1,6 @@
 // Serves the durabase routes of a Worker. Each route is REST:
 //
-//   /db/<name>/<table>, /db/<name>/rpc/<fn>, /db/<name>/batch   the Database DO (rest.ts)
+//   /db/<name>/<table>, /db/<name>/rpc/<fn>, /db/<name>/batch   the Database DO (rest/server.ts)
 //   POST /auth/<realm>/otp        sends the sign-in email
 //   POST /auth/<realm>/verify     signs in with the code of the email
 //   GET  /auth/<realm>/user       the current user, or null
@@ -29,8 +29,8 @@ import type { FilesBindings } from "./files/ops";
 import { serveFiles } from "./files/serve";
 import { DEFAULT_LIMIT, limitRequest, type Limiter } from "./limit";
 import { MAX_BODY, readOptionalJson, restError, withCookies } from "./http";
-import { ErrorCode, type RpcError } from "./protocol";
-import { parseRest, restResponse } from "./rest";
+import { ErrorCode, type RpcError, type RpcResponse } from "./protocol";
+import { parseRest, restResponse } from "./rest/server";
 import { BINDINGS, parseRoute, type Address } from "./uri";
 
 export interface ServeOptions {
@@ -120,7 +120,8 @@ async function serveRest(
   const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
   const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
   const envelopes = parsed.calls.map((c, i) => ({ jsonrpc: "2.0", id: i, method: c.method, params: c.params }));
-  const answer = await stub.rpcAs(parsed.kind === "batch" ? envelopes : envelopes[0], s.auth);
+  // Each envelope has an id, so the DO answers each one.
+  const answer = (await stub.rpcAs(parsed.kind === "batch" ? envelopes : envelopes[0], s.auth)) as RpcResponse | RpcResponse[];
   return withCookies(restResponse(parsed, answer), s.cookies);
 }
 

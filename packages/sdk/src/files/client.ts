@@ -12,10 +12,12 @@
 import { DEFAULT_SECRET } from "../names";
 import { SERVICE } from "../caller";
 import type { ClientOptions } from "../client";
-import { ErrorCode, type RpcError } from "../protocol";
+import { ErrorCode } from "../protocol";
+import { failed, readAnswer } from "../rest/client";
 import type { Result } from "../types";
+import { filePath, routeOf } from "../uri";
 import type { FileRow, Outcome } from "./files";
-import { filePath, filesEnv, list, remove, signedUrl, upload, type FilesEnv, type Uploaded } from "./ops";
+import { filesEnv, list, remove, signedUrl, upload, type FilesEnv, type Uploaded } from "./ops";
 
 type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
@@ -28,24 +30,8 @@ export interface UploadOptions {
   contentType?: string;
 }
 
-function failed(error: RpcError): Result<never> {
-  return { data: null, error, count: null };
-}
-
 function result<T>(r: Outcome<T>): Result<T> {
   return r.ok ? { data: r.value, error: null, count: null } : failed(r.error);
-}
-
-// /files answers with JSON. An error has a status and { code, message }.
-async function answer<T>(res: Response): Promise<Result<T>> {
-  let body: unknown;
-  try {
-    body = await res.json();
-  } catch {
-    return failed({ code: ErrorCode.InternalError, message: `the server answered ${res.status}` });
-  }
-  if (!res.ok) return failed(body as RpcError);
-  return { data: body as T, error: null, count: null };
 }
 
 function sizeOf(body: UploadBody): number | undefined {
@@ -90,7 +76,7 @@ export class FilesClient {
     const headers: Record<string, string> = { "content-type": type };
     if (opts.upsert) headers["x-upsert"] = "true";
     const res = await http.fetch(`${http.origin}${filePath(this.bucket, name)}`, { method: "PUT", headers, body: body as BodyInit });
-    return answer(res);
+    return readAnswer(res);
   }
 
   async list(prefix = "", opts: { limit?: number; offset?: number } = {}): Promise<Result<FileRow[]>> {
@@ -99,7 +85,8 @@ export class FilesClient {
     const query = new URLSearchParams({ prefix });
     if (opts.limit !== undefined) query.set("limit", String(opts.limit));
     if (opts.offset !== undefined) query.set("offset", String(opts.offset));
-    return answer(await http.fetch(`${http.origin}/files/${encodeURIComponent(this.bucket)}?${query}`));
+    const route = routeOf({ scheme: "files", authority: this.bucket, path: [] });
+    return readAnswer(await http.fetch(`${http.origin}${route}?${query}`));
   }
 
   async remove(names: string[]): Promise<Result<string[]>> {
@@ -107,7 +94,7 @@ export class FilesClient {
     const http = this.#http!;
     const removed: string[] = [];
     for (const name of names) {
-      const r = await answer<string[]>(await http.fetch(`${http.origin}${filePath(this.bucket, name)}`, { method: "DELETE" }));
+      const r = await readAnswer<string[]>(await http.fetch(`${http.origin}${filePath(this.bucket, name)}`, { method: "DELETE" }));
       if (r.error) return r;
       removed.push(...(r.data ?? []));
     }

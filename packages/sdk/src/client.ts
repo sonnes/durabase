@@ -7,10 +7,10 @@
 //
 // A client with a binding calls the Database DO over Workers RPC. It is the
 // service role and skips the policies. A client over HTTP sends REST requests
-// (rest-client.ts) with the session cookie, and the policies apply.
+// (rest/client.ts) with the session cookie, and the policies apply.
 
-import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, type RpcBody, type RpcError, type RpcResponse } from "./protocol";
-import { restTransport, type Transport } from "./rest-client";
+import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, type RpcBody, type RpcResponse, type Transport } from "./protocol";
+import { failed, readAnswer, restTransport } from "./rest/client";
 import { Query, type ClientTable } from "./query";
 import type { AnyDatabase, DatabaseShape, Result, TableName } from "./types";
 import { AUTH_ROUTES, authPath, type AuthRoute } from "./auth/routes";
@@ -85,7 +85,7 @@ function uriTransport(uri: string, options: ClientOptions): { transport: Transpo
 function transportFor(target: Exclude<Target, string>, options: ClientOptions): Transport {
   if (Object.hasOwn(target, "fetcher")) {
     const t = target as { fetcher: { fetch: FetchFn }; url?: string };
-    const url = t.url ?? `https://durabase/db/${encodeURIComponent(options.name ?? DEFAULT_NAME)}`;
+    const url = t.url ?? `https://durabase${routeOf({ scheme: "db", authority: options.name ?? DEFAULT_NAME, path: [] })}`;
     return restTransport((input, init) => t.fetcher.fetch(input, init), url);
   }
   if (Object.hasOwn(target, "url")) {
@@ -101,10 +101,6 @@ function transportFor(target: Exclude<Target, string>, options: ClientOptions): 
 }
 
 let nextId = 1;
-
-function failed(error: { code: number; message: string; data?: unknown }): Result<never> {
-  return { data: null, error, count: null };
-}
 
 class ClientQuery extends Query implements PromiseLike<Result<unknown>> {
   constructor(
@@ -279,14 +275,6 @@ export class AuthClient {
       init.body = JSON.stringify(params);
     }
     const res = await this.http.fetch(`${this.http.origin}${authPath(this.realm, route)}`, init);
-    if (res.status === 204) return { data: null as T, error: null, count: null };
-    let body: unknown;
-    try {
-      body = await res.json();
-    } catch {
-      return failed({ code: ErrorCode.InternalError, message: `the server answered ${res.status}` });
-    }
-    if (!res.ok) return failed(body as RpcError);
-    return { data: body as T, error: null, count: null };
+    return readAnswer<T>(res);
   }
 }

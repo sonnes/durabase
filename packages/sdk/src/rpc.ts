@@ -11,6 +11,7 @@ import {
   ErrorCode,
   FUNCTION_PREFIX,
   RpcRequest,
+  rolledBack,
   type Call,
   type Id,
   type RowsResult,
@@ -103,14 +104,10 @@ function handleBatch(ctx: Context, body: unknown[]): RpcResponse | RpcResponse[]
   }
   const envs = body.map(envelope);
 
-  const rolledBack = (failed: number) => ({
-    error: { code: ErrorCode.BatchRolledBack, message: `rolled back, because call ${failed} of the batch failed`, data: { failed } },
-  });
-
   let outcomes: ({ result: unknown } | { error: RpcError })[];
   const invalid = envs.findIndex((e) => !e.ok);
   if (invalid >= 0) {
-    outcomes = envs.map((e, i) => (!e.ok ? { error: e.error } : rolledBack(invalid)));
+    outcomes = envs.map((e, i) => (!e.ok ? { error: e.error } : { error: rolledBack(invalid) }));
   } else if (ctx.migrationError) {
     outcomes = envs.map(() => ({ error: toRpcError(ctx.migrationError, ctx.auth) }));
   } else {
@@ -127,7 +124,7 @@ function handleBatch(ctx: Context, body: unknown[]): RpcResponse | RpcResponse[]
       outcomes = results.map((result) => ({ result }));
     } catch (error) {
       const failure = error instanceof BatchFailure ? error : new BatchFailure(0, toRpcError(error, ctx.auth));
-      outcomes = envs.map((_, i) => (i === failure.index ? { error: failure.error } : rolledBack(failure.index)));
+      outcomes = envs.map((_, i) => (i === failure.index ? { error: failure.error } : { error: rolledBack(failure.index) }));
     }
   }
 

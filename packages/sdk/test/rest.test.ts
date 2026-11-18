@@ -3,7 +3,9 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createClient } from "../src";
 import { signAccess } from "../src/auth/tokens";
-import { parseRest } from "../src/rest";
+import type { Call } from "../src/protocol";
+import { batchRequest, toRequest } from "../src/rest/client";
+import { parseRest } from "../src/rest/server";
 import { created } from "./create";
 import type { Database } from "./durabase.gen";
 
@@ -17,73 +19,96 @@ function parse(method: string, path: string[], query = "", body?: unknown, prefe
   return parseRest({ method, path, query: new URLSearchParams(query), body, prefer: prefer ?? null });
 }
 
-describe("parseRest", () => {
-  it("turns a GET into a select", () => {
-    const r = parse("GET", ["orders"], "select=id,state,order_items(title,quantity)&state=eq.paid&amount_paise=gte.100&amount_paise=lt.500&order=created_at.desc,id&limit=20&offset=40");
-    expect(r).toEqual({
-      ok: true,
-      kind: "select",
-      calls: [
-        {
-          method: "select",
-          params: {
-            table: "orders",
-            columns: ["id", "state", { order_items: ["title", "quantity"] }],
-            where: { state: { eq: "paid" }, amount_paise: { gte: "100", lt: "500" } },
-            order: [
-              ["created_at", "desc"],
-              ["id", "asc"],
-            ],
-            limit: 20,
-            offset: 40,
-          },
+const BASE = "https://test/db/shop";
+
+// Parses a REST request as serve() does.
+async function parseRequest(req: Request) {
+  const url = new URL(req.url);
+  const path = url.pathname.split("/").filter(Boolean).slice(2).map(decodeURIComponent);
+  const text = await req.text();
+  return parseRest({ method: req.method, path, query: url.searchParams, body: text ? JSON.parse(text) : undefined, prefer: req.headers.get("prefer") });
+}
+
+async function roundTrip(call: Call) {
+  const { url, init } = toRequest(call, BASE);
+  return parseRequest(new Request(url, init));
+}
+
+describe("the REST codec", () => {
+  const where = (filter: Record<string, unknown>) => ({ method: "select", params: { table: "orders", where: { c: filter } } }) as Call;
+
+  it.each([
+    { name: "eq", call: where({ eq: "paid" }) },
+    { name: "neq", call: where({ neq: "LP-1" }) },
+    { name: "gt, gte, lt and lte", call: where({ gt: "1", gte: "2", lt: "9", lte: "8" }) },
+    { name: "like with %", call: where({ like: "%asha%" }) },
+    { name: "like with literal text", call: where({ like: "a_b.c" }) },
+    { name: "in with commas, quotes and parentheses", call: where({ in: ["x", "y,z", 'q"r', "(p)", "a\\b", "dot.ted"] }) },
+    { name: "is null", call: where({ is: null }) },
+    { name: "is true", call: where({ is: true }) },
+    { name: "is false", call: where({ is: false }) },
+    {
+      name: "a select with an embed, order, limit and offset",
+      call: {
+        method: "select",
+        params: {
+          table: "orders",
+          columns: ["id", { order_items: ["title", "quantity"] }],
+          where: { state: { eq: "paid" }, amount_paise: { gte: "100", lt: "500" } },
+          order: [
+            ["created_at", "desc"],
+            ["id", "asc"],
+          ],
+          limit: 20,
+          offset: 0,
         },
-      ],
-    });
-  });
-
-  it("reads in, is and like", () => {
-    const r = parse("GET", ["orders"], 'state=in.(paid,"a,b")&notes=is.null&customer=like.*asha*&id=neq.LP-1');
-    expect(r.ok && r.calls[0].params).toEqual({
-      table: "orders",
-      where: {
-        state: { in: ["paid", "a,b"] },
-        notes: { is: null },
-        customer: { like: "%asha%" },
-        id: { neq: "LP-1" },
       },
-    });
+    },
+    { name: "an insert of one row", call: { method: "insert", params: { table: "orders", rows: [{ id: "o" }] } } },
+    {
+      name: "an insert of many rows, with return and resolution",
+      call: { method: "insert", params: { table: "tags", rows: [{ name: "a" }, { name: "b" }], onConflict: "ignore", returning: ["name"] } },
+    },
+    { name: "an update", call: { method: "update", params: { table: "orders", set: { state: "paid" }, where: { id: { eq: "o" } } } } },
+    {
+      name: "an update with return",
+      call: { method: "update", params: { table: "orders", set: { state: "paid" }, where: { id: { in: ["o", "p"] } }, returning: ["*"] } },
+    },
+    { name: "a delete", call: { method: "delete", params: { table: "orders", where: { id: { eq: "o" } } } } },
+    { name: "a delete with return", call: { method: "delete", params: { table: "orders", where: { id: { eq: "o" } }, returning: ["id", "state"] } } },
+    { name: "a function", call: { method: "fn.place_order", params: { lines: [{ id: 1 }] } } },
+  ] as { name: string; call: Call }[])("gives back $name", async ({ call }) => {
+    const r = await roundTrip(call);
+    expect(r.ok && r.calls).toEqual([call]);
   });
 
-  it("turns POST, PATCH and DELETE into writes", () => {
-    expect(parse("POST", ["orders"], "", { id: "o" }).ok && parse("POST", ["orders"], "", { id: "o" })).toMatchObject({
-      kind: "insert",
-      calls: [{ method: "insert", params: { table: "orders", rows: [{ id: "o" }] } }],
-    });
-    expect(parse("POST", ["tags"], "select=name", [{ name: "a" }], "return=representation, resolution=ignore-duplicates")).toMatchObject({
-      kind: "insert",
-      calls: [{ method: "insert", params: { table: "tags", rows: [{ name: "a" }], onConflict: "ignore", returning: ["name"] } }],
-    });
-    expect(parse("PATCH", ["orders"], "id=eq.o", { state: "paid" }, "return=representation")).toMatchObject({
-      kind: "update",
-      calls: [{ method: "update", params: { table: "orders", set: { state: "paid" }, where: { id: { eq: "o" } }, returning: ["*"] } }],
-    });
-    expect(parse("DELETE", ["orders"], "id=eq.o")).toMatchObject({
-      kind: "delete",
-      calls: [{ method: "delete", params: { table: "orders", where: { id: { eq: "o" } } } }],
-    });
-  });
-
-  it("turns /rpc/<fn> into a function call and /batch into a batch", () => {
-    expect(parse("POST", ["rpc", "whoami"], "", { a: 1 })).toMatchObject({ kind: "fn", calls: [{ method: "fn.whoami", params: { a: 1 } }] });
-    expect(parse("POST", ["rpc", "whoami"])).toMatchObject({ kind: "fn", calls: [{ method: "fn.whoami", params: {} }] });
-    const batch = [
-      { method: "select", params: { table: "orders" } },
-      { method: "fn.whoami" },
+  it("gives back a batch", async () => {
+    const calls: Call[] = [
+      { method: "select", params: { table: "orders", where: { id: { eq: "LP-1" } } } },
+      { method: "fn.whoami", params: {} },
     ];
-    expect(parse("POST", ["batch"], "", batch)).toMatchObject({ kind: "batch", calls: batch });
+    const { url, init } = batchRequest(calls, BASE);
+    const r = await parseRequest(new Request(url, init));
+    expect(r).toEqual({ ok: true, kind: "batch", calls });
   });
 
+  it.each([
+    { name: "eq null as is null", filter: { eq: null }, want: { is: null } },
+    { name: "a number as its text", filter: { gte: 100 }, want: { gte: "100" } },
+    { name: "a boolean as 1 or 0", filter: { eq: true, neq: false }, want: { eq: "1", neq: "0" } },
+    { name: "a number in a list as its text", filter: { in: [1, "a"] }, want: { in: ["1", "a"] } },
+  ])("sends $name", async ({ filter, want }) => {
+    const r = await roundTrip(where(filter));
+    expect(r.ok && r.calls).toEqual([where(want)]);
+  });
+
+  it("refuses a filter that has no REST form", () => {
+    expect(() => toRequest(where({ neq: null }), BASE)).toThrow("neq(c, null) has no REST form");
+    expect(() => toRequest({ method: "select", params: { table: "t", where: { order: { eq: "1" } } } }, BASE)).toThrow("order is a query key");
+  });
+});
+
+describe("parseRest", () => {
   it.each([
     { name: "an unknown operator", method: "GET", path: ["orders"], query: "id=near.1", status: 400, message: "unknown operator near in id=near.1" },
     { name: "a filter with no operator", method: "GET", path: ["orders"], query: "id=LP-1", status: 400, message: "a filter needs an operator, such as id=eq.LP-1" },

@@ -3,62 +3,11 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createClient } from "../src";
 import { signAccess } from "../src/auth/tokens";
-import { toRequest } from "../src/rest-client";
 import { created } from "./create";
 import type { Database } from "./durabase.gen";
 
-// The client over HTTP sends REST requests (src/rest-client.ts). Its API and
+// The client over HTTP sends REST requests (src/rest/client.ts). Its API and
 // its results stay the same as with the binding.
-
-describe("toRequest", () => {
-  it.each([
-    {
-      name: "a select",
-      call: {
-        method: "select",
-        params: {
-          table: "orders",
-          columns: ["id", { order_items: ["title", "quantity"] }],
-          where: { state: { eq: "paid" }, amount_paise: { gte: 100, lt: 500 } },
-          order: [["created_at", "desc"]],
-          limit: 20,
-          offset: 40,
-        },
-      },
-      want: {
-        method: "GET",
-        path: "/orders?state=eq.paid&amount_paise=gte.100&amount_paise=lt.500&select=id%2Corder_items%28title%2Cquantity%29&order=created_at.desc&limit=20&offset=40",
-      },
-    },
-    {
-      name: "the values of in, is and eq null",
-      call: { method: "select", params: { table: "t", where: { a: { in: ["x", "y,z", 'q"r', 3] }, b: { is: true }, c: { eq: null }, d: { eq: false } } } },
-      want: { method: "GET", path: `/t?${new URLSearchParams([["a", 'in.(x,"y,z","q\\"r",3)'], ["b", "is.true"], ["c", "is.null"], ["d", "eq.0"]])}` },
-    },
-    {
-      name: "an insert with returning and ignore",
-      call: { method: "insert", params: { table: "tags", rows: [{ name: "a" }], onConflict: "ignore", returning: ["name"] } },
-      want: { method: "POST", path: "/tags?select=name", body: [{ name: "a" }], prefer: "return=representation, resolution=ignore-duplicates" },
-    },
-    {
-      name: "an update",
-      call: { method: "update", params: { table: "orders", set: { state: "paid" }, where: { id: { eq: "o" } } } },
-      want: { method: "PATCH", path: "/orders?id=eq.o", body: { state: "paid" } },
-    },
-    {
-      name: "a delete",
-      call: { method: "delete", params: { table: "orders", where: { id: { eq: "o" } } } },
-      want: { method: "DELETE", path: "/orders?id=eq.o" },
-    },
-    {
-      name: "a function",
-      call: { method: "fn.place_order", params: { lines: [] } },
-      want: { method: "POST", path: "/rpc/place_order", body: { lines: [] } },
-    },
-  ])("maps $name", ({ call, want }) => {
-    expect(toRequest(call as never)).toEqual(want);
-  });
-});
 
 describe("the client over HTTP", () => {
   async function shop() {
@@ -120,5 +69,22 @@ describe("the client over HTTP", () => {
     expect(x.error).toMatchObject({ code: -32001, data: { failed: 1 } });
     expect(y.error?.code).toBe(-32005);
     expect((await db.from("orders").select("state").eq("id", "LP-1").single()).data).toEqual({ state: "pending" });
+  });
+
+  it("gives an error of the full batch to each call", async () => {
+    const db = await (await shop()).as({ id: "u-asha", email: "asha@example.com" });
+    const results = await db.batch(Array.from({ length: 101 }, () => db.rpc("whoami")));
+    const error = { code: -32602, message: "a batch has 100 calls at most" };
+    expect(results.map((r) => r.error)).toEqual(results.map(() => error));
+  });
+
+  it("matches like patterns with % as the binding does", async () => {
+    const { name, as } = await shop();
+    const db = await as({ id: "u-asha", email: "asha@example.com" });
+    const service = createClient<Database>(`db://${name}`, { env });
+    const overHttp = await db.from("orders").select("id").like("notes", "a%");
+    const overBinding = await service.from("orders").select("id").like("notes", "a%");
+    expect(overHttp.data).toEqual([{ id: "LP-2" }]);
+    expect(overHttp.data).toEqual(overBinding.data);
   });
 });

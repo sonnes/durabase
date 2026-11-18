@@ -61,6 +61,12 @@ export function routeOf(address: Address): string {
   return ["", address.scheme, encodeURIComponent(address.authority), ...address.path.map(encodeURIComponent)].join("/").replaceAll("%40", "@");
 }
 
+// The route of a file: files://media/a/b.jpg → /files/media/a/b.jpg.
+export function filePath(bucket: string, name: string): string {
+  const parts = name.split("/").map(encodeURIComponent).join("/");
+  return `${routeOf({ scheme: "files", authority: bucket, path: [] })}/${parts}`;
+}
+
 // The default binding of each scheme.
 export const BINDINGS: Record<Scheme, string> = {
   db: "DB",
