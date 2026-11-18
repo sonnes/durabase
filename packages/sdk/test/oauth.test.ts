@@ -270,6 +270,16 @@ describe("the consent page", () => {
     expect(res.headers.getSetCookie().length).toBeGreaterThan(0);
   });
 
+  it("shows the reason of a wrong code on the page", async () => {
+    const email = freshEmail();
+    const { challenge } = await pkce();
+    const url = authorizeUrl({ code_challenge: challenge });
+    await post(url, { action: "email", email });
+    const res = await post(url, { action: "code", email, code: "000000" });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("the code or the link is not valid");
+  });
+
   it("refuses a user who is not an admin", async () => {
     const { email, cookie } = await browserUser(false);
     const { challenge } = await pkce();

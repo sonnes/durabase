@@ -21,12 +21,12 @@
 
 import { z } from "zod";
 import { withCookies } from "../http";
-import type { RpcError } from "../protocol";
 import { adminOf } from "../admin/admins";
 import type { AuthDO } from "./auth";
 import { hasOpenId, type User } from "./functions";
 import { DEFAULT_OIDC_KEY, ID_TOKEN_SECONDS, OIDC_METADATA, signIdToken, signingKey } from "./oidc";
-import { authenticate, clearSignInCookie, sessionCookies, signInCookie } from "./session";
+import { authenticate } from "./session";
+import { sendCode, verifyCode } from "./signin";
 import { randomToken, signAccess, signRefresh, verifyRefresh } from "./tokens";
 
 export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -305,22 +305,16 @@ async function authorize(request: Request, ctx: Context): Promise<Response> {
 
   if (action === "email") {
     const email = (form.get("email") ?? "").trim();
-    const nonce = randomToken();
-    const next = ctx.url.pathname + ctx.url.search;
-    const sent = (await auth.signIn(email, ctx.url.origin, next, nonce)) as { error?: RpcError };
+    const sent = await sendCode(request, auth, email, ctx.url.pathname + ctx.url.search);
     if (sent.error) return consentPage(ctx, grant, { step: "email", message: sent.error.message }, 400);
-    return consentPage(ctx, grant, { step: "code", email }, 200, [signInCookie(nonce)]);
+    return consentPage(ctx, grant, { step: "code", email }, 200, sent.cookies);
   }
 
   if (action === "code") {
     const email = (form.get("email") ?? "").trim();
-    const verified = await auth.verifyCode(email, form.get("code") ?? "");
-    if (!verified.ok) {
-      const message = verified.reason === "expired" ? "the code expired. Ask for a new code." : "the code is not valid";
-      return consentPage(ctx, grant, { step: "code", email, message }, 400);
-    }
-    const cookies = [...(await sessionCookies(ctx.options.secret, verified.user, verified.sid, verified.counter)), clearSignInCookie()];
-    return allowFor(ctx, grant, verified.user, cookies);
+    const verified = await verifyCode(ctx.options.secret, auth, email, form.get("code") ?? "");
+    if ("error" in verified) return consentPage(ctx, grant, { step: "code", email, message: verified.error.message }, 400);
+    return allowFor(ctx, grant, verified.user, verified.cookies);
   }
 
   if (action === "allow") {

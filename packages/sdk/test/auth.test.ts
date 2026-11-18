@@ -83,8 +83,9 @@ describe("sign-in with a code", () => {
     const { res, body } = await authCall("verify", { email, code });
     expect(body.result.user).toMatchObject({ email, groups: [] });
     const cookies = res.headers.getSetCookie();
-    expect(cookies).toHaveLength(2);
-    for (const c of cookies) expect(c).toMatch(/^__Host-durabase-(access|refresh)=.+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+    expect(cookies).toHaveLength(3);
+    for (const c of cookies.slice(0, 2)) expect(c).toMatch(/^__Host-durabase-(access|refresh)=.+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+    expect(cookies[2]).toMatch(/^__Host-durabase-signin=; .*Max-Age=0$/);
 
     const { auth } = await whoami(cookieHeader(res));
     expect(auth).toEqual({ role: "authenticated", sub: body.result.user.id, email, groups: [] });

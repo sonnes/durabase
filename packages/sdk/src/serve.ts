@@ -21,8 +21,8 @@ import { appEnv, type AppEnv } from "./app";
 import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
 import { AUTH_ROUTES, authPath, isAuthRoute } from "./auth/routes";
-import { authenticate, clearCookies, clearSignInCookie, isLocalOrigin, readNonce, sameOrigin, sessionCookies, signInCookie, type Session } from "./auth/session";
-import { randomToken } from "./auth/tokens";
+import { authenticate, clearCookies, clearSignInCookie, readNonce, sameOrigin, sessionCookies, type Session } from "./auth/session";
+import { sendCode, verifyCode } from "./auth/signin";
 import { createListed } from "./create";
 import type { DatabaseRpc } from "./database";
 import type { FilesBindings } from "./files/ops";
@@ -161,27 +161,16 @@ async function serveAuth(
   switch (name) {
     case "otp": {
       if (typeof params.email !== "string") return fail({ code: ErrorCode.InvalidParams, message: "otp needs an email" });
-      const origin = new URL(request.url).origin;
-      const isPlainRemote = origin.startsWith("http:") && !isLocalOrigin(origin);
-      if (isPlainRemote) {
-        const message = "the session cookies need https. For wrangler dev, add --local-protocol https, or open localhost.";
-        return fail({ code: ErrorCode.InvalidRequest, message });
-      }
-      const next = typeof params.next === "string" ? safePath(params.next, origin) : undefined;
-      // A browser that asks for a second email keeps its nonce, so the link
-      // of each email works.
-      const nonce = readNonce(request) ?? randomToken();
-      // Workers RPC types drop the unknown data of an error, so the type comes back here.
-      const r = (await auth.signIn(params.email, origin, next, nonce)) as { error?: RpcError };
-      return r.error ? fail(signInError(r.error)) : answer(undefined, [signInCookie(nonce)]);
+      const next = typeof params.next === "string" ? safePath(params.next, new URL(request.url).origin) : undefined;
+      const r = await sendCode(request, auth, params.email, next);
+      return r.error ? fail(r.error) : answer(undefined, r.cookies);
     }
     case "verify": {
       if (typeof params.email !== "string" || typeof params.code !== "string") {
         return fail({ code: ErrorCode.InvalidParams, message: "verify needs an email and a code" });
       }
-      const r = await auth.verifyCode(params.email, params.code);
-      if (!r.ok) return fail({ code: ErrorCode.Forbidden, message: VERIFY_ERRORS[r.reason], data: { reason: r.reason } });
-      return answer({ user: r.user }, await sessionCookies(secret, r.user, r.sid, r.counter));
+      const r = await verifyCode(secret, auth, params.email, params.code);
+      return "error" in r ? fail(r.error) : answer({ user: r.user }, r.cookies);
     }
     case "user": {
       const session = await authenticate(request, secret, () => auth);
@@ -197,21 +186,6 @@ async function serveAuth(
       throw new Error(`no case for the auth route ${String(missing)}`);
     }
   }
-}
-
-const VERIFY_ERRORS = {
-  invalid: "the code or the link is not valid",
-  expired: "the code or the link expired. Ask for a new email.",
-  tries: "too many wrong codes. Ask for a new email.",
-  locked: "too many wrong codes. Use the link of the email, or try again in 24 hours.",
-} as const;
-
-// The Auth DO refuses an address or a rate with these codes. Each other
-// error is internal: its message goes to the log of the Worker.
-function signInError(error: RpcError): RpcError {
-  if (error.code === ErrorCode.Forbidden || error.code === ErrorCode.InvalidParams) return error;
-  console.error(`durabase: the sign-in failed with error ${error.code}:`, error.message);
-  return { code: ErrorCode.InternalError, message: "the sign-in email was not sent" };
 }
 
 // The link in the email: GET /auth/main/callback?token=…&next=/orders
