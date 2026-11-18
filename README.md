@@ -736,7 +736,7 @@ The Auth DO is the OAuth 2.1 server of the MCP client. The client finds it from 
 - `sessions.revoke` stops the refresh token of a client. Its access token works until the hour ends.
 - The metadata routes take `GET` and `HEAD`. Another method gets a 405 with `Allow: GET, HEAD`.
 - `/oauth/token` takes only `POST`, and `/oauth/authorize` takes `GET` and `POST`. Another method gets a 405 with an `Allow` header.
-- The metadata routes and `/oauth/token` answer `OPTIONS` with a 204 and the CORS headers. The only request header that CORS allows is `content-type`.
+- The metadata routes and `/oauth/token` answer `OPTIONS` with a 204 and the CORS headers. CORS allows the request headers `content-type` and `mcp-protocol-version`.
 - If the Worker has no `DURABASE_AUTH_SECRET`, `mcp()` serves no OAuth route.
 
 `mcp()` takes `databases`, `realms`, `mailboxes`, `realm`, `secret`, `admins` and `bindings`, as `studio()` does. It also takes these options:
