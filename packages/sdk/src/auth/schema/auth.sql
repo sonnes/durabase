@@ -48,6 +48,26 @@ create table sessions (
   refreshed_at integer not null,
   not_after integer not null,
   revoked_at integer,
-  created_at integer not null
+  created_at integer not null,
+  -- The client of an OAuth session: the URL of its client document, and its
+  -- name, such as "Claude". A session of a browser has null.
+  client_id text,
+  client_name text
 );
 create index sessions_user on sessions (user_id);
+
+-- One row for each OAuth authorization code that is open. The code works one
+-- time, for 60 seconds.
+create table oauth_codes (
+  -- SHA-256 of the code.
+  code_hash text primary key,
+  user_id text not null references users (id) on delete cascade,
+  client_id text not null,
+  client_name text not null,
+  redirect_uri text not null,
+  -- The S256 PKCE challenge.
+  code_challenge text not null,
+  -- The URL of the MCP endpoint, such as https://shop.example/mcp.
+  resource text not null,
+  expires_at integer not null
+);

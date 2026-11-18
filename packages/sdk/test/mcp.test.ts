@@ -7,13 +7,14 @@ import type { Database } from "./durabase.gen";
 
 // The MCP server of the test Worker: POST https://test/mcp, MCP 2026-07-28.
 // ops@shop.example is an admin: test/wrangler.jsonc does not list it, so the
-// token carries the group admin.
+// token carries the group admin. The OAuth server (oauth.test.ts) signs each
+// token of /mcp with the audience https://test/mcp.
 
 const URL_ = "https://test/mcp";
 const VERSION = "2026-07-28";
 
 async function token(email = "ops@shop.example", groups = ["admin"]) {
-  return signAccess(env.DURABASE_AUTH_SECRET, { id: `u-${email}`, email, groups }, "sid");
+  return signAccess(env.DURABASE_AUTH_SECRET, { id: `u-${email}`, email, groups }, "sid", Date.now(), { aud: URL_, client: "Claude" });
 }
 
 function meta() {

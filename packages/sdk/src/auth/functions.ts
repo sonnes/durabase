@@ -32,7 +32,11 @@ export interface User {
 }
 
 export type Verified = { ok: true; user: User; sid: string; counter: number } | { ok: false; reason: "invalid" | "expired" | "tries" | "locked" };
-export type Refreshed = { ok: true; user: User; sid: string; counter: number } | { ok: false };
+export type Refreshed = { ok: true; user: User; sid: string; counter: number; client_name: string | null } | { ok: false };
+export type Exchanged = { ok: true; user: User; sid: string; counter: number; client_name: string } | { ok: false; reason: string };
+
+// An OAuth code works one time, for this time.
+export const OAUTH_CODE_MS = 60_000;
 
 function parse<T extends z.ZodTypeAny>(schema: T, args: unknown): z.output<T> {
   const r = schema.safeParse(args);
@@ -123,19 +127,28 @@ export const verify = fn((tx, args: z.input<typeof VerifyInput>): Verified => {
   return { ok: true, user: toUser(user), sid, counter: 0 };
 });
 
-const RefreshInput = z.object({ sid: z.string(), counter: z.number().int().nonnegative() });
+const RefreshInput = z.object({
+  sid: z.string(),
+  counter: z.number().int().nonnegative(),
+  client_id: z.string().optional(),
+});
 
 // Moves the counter of the session on by 1. The token of the last step
 // still works for 1 minute, and gets the current counter. An older token is
 // a copy, of a thief or of the owner, so it ends the session.
+//
+// client_id is the OAuth client of the session. A browser gives none, so a
+// browser cannot use the refresh token of an OAuth session, and a client
+// cannot use the token of another client.
 export const refresh = fn((tx, args: z.input<typeof RefreshInput>): Refreshed => {
   const a = parse(RefreshInput, args);
   const s = tx
     .from("sessions")
-    .select("user_id", "counter", "refreshed_at", "not_after", "revoked_at")
+    .select("user_id", "counter", "refreshed_at", "not_after", "revoked_at", "client_id", "client_name")
     .eq("id", a.sid)
     .maybeOne();
   if (!s || s.revoked_at !== null || s.not_after <= tx.now) return { ok: false };
+  if (s.client_id !== (a.client_id ?? null)) return { ok: false };
 
   let counter: number;
   if (a.counter === s.counter) {
@@ -149,7 +162,67 @@ export const refresh = fn((tx, args: z.input<typeof RefreshInput>): Refreshed =>
   }
   const user = tx.from("users").select("id", "email", "groups").eq("id", s.user_id).maybeOne();
   if (!user) return { ok: false };
-  return { ok: true, user: toUser(user), sid: a.sid, counter };
+  return { ok: true, user: toUser(user), sid: a.sid, counter, client_name: s.client_name };
+});
+
+const GrantInput = z.object({
+  code_hash: z.string(),
+  user_id: z.string(),
+  client_id: z.string(),
+  client_name: z.string(),
+  redirect_uri: z.string(),
+  code_challenge: z.string(),
+  resource: z.string(),
+});
+
+// Keeps the hash of an OAuth code. The code works one time, for 1 minute.
+export const oauth_grant = fn((tx, args: z.input<typeof GrantInput>) => {
+  const a = parse(GrantInput, args);
+  tx.sql("DELETE FROM oauth_codes WHERE expires_at <= ?", tx.now);
+  tx.from("oauth_codes")
+    .insert({ ...a, expires_at: tx.now + OAUTH_CODE_MS })
+    .run();
+});
+
+const ExchangeInput = z.object({
+  code_hash: z.string(),
+  client_id: z.string(),
+  redirect_uri: z.string(),
+  // The S256 challenge of the verifier that the client sent.
+  code_challenge: z.string(),
+  // The resource of the token request. The default is the resource of the code.
+  resource: z.string().optional(),
+});
+
+// Takes an OAuth code, and opens a session of the client. The code goes
+// also if a check fails, so nobody can try a second verifier.
+export const oauth_exchange = fn((tx, args: z.input<typeof ExchangeInput>): Exchanged => {
+  const a = parse(ExchangeInput, args);
+  const code = tx.from("oauth_codes").select("*").eq("code_hash", a.code_hash).maybeOne();
+  if (!code) return { ok: false, reason: "the code is not valid" };
+  tx.from("oauth_codes").delete().eq("code_hash", a.code_hash).run();
+  if (code.expires_at <= tx.now) return { ok: false, reason: "the code expired" };
+  if (code.client_id !== a.client_id) return { ok: false, reason: "the code is of another client" };
+  if (code.redirect_uri !== a.redirect_uri) return { ok: false, reason: "the redirect_uri is not the redirect_uri of the code" };
+  if (code.code_challenge !== a.code_challenge) return { ok: false, reason: "the code_verifier is not valid" };
+  if (a.resource !== undefined && a.resource !== code.resource) return { ok: false, reason: "the resource is not the resource of the code" };
+  const user = tx.from("users").select("id", "email", "groups").eq("id", code.user_id).maybeOne();
+  if (!user) return { ok: false, reason: "the user does not exist" };
+
+  const sid = crypto.randomUUID();
+  tx.from("sessions")
+    .insert({
+      id: sid,
+      user_id: user.id,
+      counter: 0,
+      refreshed_at: tx.now,
+      not_after: tx.now + SESSION_DAYS * DAY,
+      created_at: tx.now,
+      client_id: code.client_id,
+      client_name: code.client_name,
+    })
+    .run();
+  return { ok: true, user: toUser(user), sid, counter: 0, client_name: code.client_name };
 });
 
 export const sign_out = fn((tx, args: { sid: string }) => {

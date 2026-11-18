@@ -17,11 +17,36 @@ export const Files = files({
   policies,
 });
 
+// The client documents of the OAuth tests (oauth.test.ts). Each other URL
+// has no document.
+const CLIENTS: Record<string, object> = {
+  "https://claude.example/client.json": {
+    client_id: "https://claude.example/client.json",
+    client_name: "Claude",
+    redirect_uris: ["https://claude.example/callback"],
+  },
+  "https://cli.example/client.json": {
+    client_id: "https://cli.example/client.json",
+    client_name: "A CLI",
+    redirect_uris: ["http://localhost/callback"],
+  },
+  "https://bad.example/client.json": {
+    client_id: "https://other.example/client.json",
+    client_name: "Bad",
+    redirect_uris: ["https://bad.example/callback"],
+  },
+};
+
+async function clientFetch(input: RequestInfo | URL): Promise<Response> {
+  const doc = CLIENTS[String(input instanceof Request ? input.url : input)];
+  return doc ? Response.json(doc, { headers: { "cache-control": "max-age=60" } }) : new Response("not found", { status: 404 });
+}
+
 export default {
   async fetch(request: Request, env: Cloudflare.Env) {
     const admin = { databases: ["http", "session"], mailboxes: ["orders@shop.example"] };
     return (
-      (await studio(request, env, admin)) ?? (await mcp(request, env, admin)) ?? (await serve(request, env)) ?? new Response("not found", { status: 404 })
+      (await studio(request, env, admin)) ?? (await mcp(request, env, { ...admin, fetch: clientFetch })) ?? (await serve(request, env)) ?? new Response("not found", { status: 404 })
     );
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

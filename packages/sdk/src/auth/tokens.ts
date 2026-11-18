@@ -2,7 +2,8 @@
 // DURABASE_AUTH_SECRET. Each value has its own prefix, so a signature of one
 // kind is never valid as another kind.
 //
-//   access token   an HS256 JWT, for 5 minutes
+//   access token   an HS256 JWT, for 5 minutes. A token of /mcp has the
+//                  audience of /mcp, and lasts 1 hour.
 //   refresh token  r1.<session id>.<counter>.<signature>, as in Supabase
 //   code hash      HMAC of the email and the 6-digit code
 //   link hash      SHA-256 of the random link token and the nonce of the browser
@@ -61,6 +62,15 @@ async function verify(secret: string, data: string, signature: string): Promise<
   }
 }
 
+export async function sha256(value: string): Promise<string> {
+  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+}
+
+// The S256 challenge of a PKCE verifier (RFC 7636).
+export async function pkceChallenge(verifier: string): Promise<string> {
+  return base64url(await crypto.subtle.digest("SHA-256", encoder.encode(verifier)));
+}
+
 export function randomToken(): string {
   return base64url(crypto.getRandomValues(new Uint8Array(32)));
 }
@@ -91,6 +101,18 @@ export interface AccessClaims {
   sid: string;
   iat: number;
   exp: number;
+  // The audience: the URL of the MCP endpoint. A token of the browser and of
+  // the REST routes has none.
+  aud?: string;
+  // The name of the OAuth client, such as "Claude".
+  client?: string;
+}
+
+export interface AccessOptions {
+  aud?: string;
+  client?: string;
+  // The life of the token. The default is ACCESS_SECONDS.
+  seconds?: number;
 }
 
 const JWT_HEADER = base64url(encoder.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
@@ -100,6 +122,7 @@ export async function signAccess(
   user: { id: string; email: string; groups: string[] },
   sid: string,
   now = Date.now(),
+  opts: AccessOptions = {},
 ): Promise<string> {
   const iat = Math.floor(now / 1000);
   const claims: AccessClaims = {
@@ -109,7 +132,9 @@ export async function signAccess(
     groups: user.groups,
     sid,
     iat,
-    exp: iat + ACCESS_SECONDS,
+    exp: iat + (opts.seconds ?? ACCESS_SECONDS),
+    ...(opts.aud === undefined ? {} : { aud: opts.aud }),
+    ...(opts.client === undefined ? {} : { client: opts.client }),
   };
   const body = `${JWT_HEADER}.${base64url(encoder.encode(JSON.stringify(claims)))}`;
   // A standard HS256 JWT. Each other HMAC input of this file starts with a
@@ -117,8 +142,12 @@ export async function signAccess(
   return `${body}.${await sign(secret, body)}`;
 }
 
-// The caller of an access token, or undefined if the token is not valid.
-export async function verifyAccess(secret: string, token: string, now = Date.now()): Promise<(Auth & { role: "authenticated"; sid: string }) | undefined> {
+export type AccessCaller = Auth & { role: "authenticated"; sid: string; client?: string };
+
+// The caller of an access token, or undefined if the token is not valid. The
+// audience of the token must be aud. With no aud, a token with an audience
+// is not valid, so a token of /mcp does not work at the REST routes.
+export async function verifyAccess(secret: string, token: string, now = Date.now(), aud?: string): Promise<AccessCaller | undefined> {
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== JWT_HEADER) return undefined;
   if (!(await verify(secret, `${parts[0]}.${parts[1]}`, parts[2]))) return undefined;
@@ -129,7 +158,10 @@ export async function verifyAccess(secret: string, token: string, now = Date.now
     return undefined;
   }
   if (claims.role !== "authenticated" || typeof claims.exp !== "number" || claims.exp * 1000 <= now) return undefined;
-  return { role: "authenticated", sub: claims.sub, email: claims.email, groups: claims.groups ?? [], sid: claims.sid };
+  if (claims.aud !== aud) return undefined;
+  const caller: AccessCaller = { role: "authenticated", sub: claims.sub, email: claims.email, groups: claims.groups ?? [], sid: claims.sid };
+  if (typeof claims.client === "string") caller.client = claims.client;
+  return caller;
 }
 
 export async function signRefresh(secret: string, sid: string, counter: number): Promise<string> {

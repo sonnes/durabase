@@ -6,7 +6,8 @@
 //   const answer = (await mcp(request, env, options)) ?? (await serve(request, env));
 //
 // Only an admin can call it. An admin is a user of the group "admin", or a
-// user with an address in DURABASE_ADMINS (admin/admins.ts).
+// user with an address in DURABASE_ADMINS (admin/admins.ts). The client gets
+// a token from the OAuth server of auth/oauth.ts, which mcp() also serves.
 //
 //   server/discover            the server, its versions and its capabilities
 //   tools/list, tools/call     one tool for each action, such as rows.select
@@ -17,7 +18,8 @@
 import { adminOf } from "./admin/admins";
 import { ACTIONS, findAction, inputSchema, runAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
 import type { AuthDO } from "./auth/auth";
-import { authenticate } from "./auth/session";
+import { oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
+import { verifyAccess } from "./auth/tokens";
 import { MAX_BODY, readJson } from "./body";
 import { filesEnv } from "./files/ops";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
@@ -40,6 +42,8 @@ export interface McpOptions extends AdminOptions {
   // The binding of the list of admin addresses. The default is
   // DURABASE_ADMINS.
   admins?: string;
+  // The fetch of the OAuth client documents. The default is the global fetch.
+  fetch?: FetchFn;
 }
 
 const SERVER_INFO = { name: "durabase", title: "durabase admin", version: "0.0.4" };
@@ -62,6 +66,21 @@ interface Request_ {
 export async function mcp(request: Request, env: unknown, options: McpOptions = {}): Promise<Response | undefined> {
   const url = new URL(request.url);
   const path = (options.path ?? "/mcp").replace(/\/$/, "");
+  const e = env as Env;
+  const secret = e[options.secret ?? DEFAULT_SECRET] as string | undefined;
+  const realm = options.realm ?? DEFAULT_REALM;
+  const authNs = e[options.bindings?.auth ?? BINDINGS.auth] as DurableObjectNamespace<AuthDO>;
+  if (secret) {
+    const answer = await oauth(request, env, {
+      path,
+      realm,
+      secret,
+      admins: options.admins,
+      authDO: () => authNs.get(authNs.idFromName(realm)),
+      fetch: options.fetch,
+    });
+    if (answer) return answer;
+  }
   if (url.pathname !== path) return undefined;
   if (request.method !== "POST") {
     return new Response(null, { status: 405, headers: { allow: "POST" } });
@@ -71,10 +90,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
     return rpcError(null, { code: ErrorCode.InvalidRequest, message: "the Origin header is not the origin of this server" }, 403);
   }
 
-  const e = env as Env;
-  const secret = e[options.secret ?? DEFAULT_SECRET] as string | undefined;
-  const realm = options.realm ?? DEFAULT_REALM;
-  const caller = await authorize(request, e, secret, realm, options);
+  const caller = await authorize(request, e, secret, `${url.origin}${path}`, options);
   if (caller instanceof Response) return caller;
 
   const read = await readJson(request, MAX_BODY);
@@ -97,28 +113,39 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
     env: e,
     options: { ...options, realm },
     actor: caller.email,
-    via: typeof clientInfo?.name === "string" ? clientInfo.name.slice(0, 100) : "MCP",
+    via: caller.client ?? (typeof clientInfo?.name === "string" ? clientInfo.name.slice(0, 100) : "MCP"),
     origin: url.origin,
     secret,
   };
   return dispatch(ctx, req);
 }
 
-// The admin of the Bearer token, or the answer that refuses the request.
-async function authorize(request: Request, e: Env, secret: string | undefined, realm: string, options: McpOptions): Promise<{ email: string } | Response> {
-  const challenge = { "www-authenticate": 'Bearer realm="durabase"' };
+// The admin of the Bearer token, or the answer that refuses the request. The
+// token must have the audience of this endpoint, so a token of the browser
+// or of the REST routes does not work here.
+async function authorize(
+  request: Request,
+  e: Env,
+  secret: string | undefined,
+  resource: string,
+  options: McpOptions,
+): Promise<{ email: string; client?: string } | Response> {
+  const origin = new URL(resource).origin;
+  const path = new URL(resource).pathname;
+  const challenge = { "www-authenticate": `Bearer resource_metadata="${resourceMetadataUrl(origin, path)}"` };
   if (!secret) return rpcError(null, { code: ErrorCode.InternalError, message: `the Worker needs the secret ${DEFAULT_SECRET}` }, 500);
-  if (!request.headers.get("authorization")?.startsWith("Bearer ")) {
+  const header = request.headers.get("authorization");
+  if (!header?.startsWith("Bearer ")) {
     return rpcError(null, { code: ErrorCode.Forbidden, message: "the request needs an access token" }, 401, challenge);
   }
-  const authNs = e[options.bindings?.auth ?? BINDINGS.auth] as DurableObjectNamespace<AuthDO>;
-  const session = await authenticate(request, secret, () => authNs.get(authNs.idFromName(realm)));
-  if (session.auth.role !== "authenticated") {
-    return rpcError(null, { code: ErrorCode.Forbidden, message: "the access token is not valid" }, 401, challenge);
+  const caller = await verifyAccess(secret, header.slice(7).trim(), Date.now(), resource);
+  if (!caller) {
+    const invalid = { "www-authenticate": `${challenge["www-authenticate"]}, error="invalid_token"` };
+    return rpcError(null, { code: ErrorCode.Forbidden, message: "the access token is not valid" }, 401, invalid);
   }
-  const admin = adminOf(e, session.auth, options.admins);
-  if (!admin) return rpcError(null, { code: ErrorCode.Forbidden, message: `${session.auth.email.toLowerCase()} is not an admin` }, 403);
-  return { email: admin.email };
+  const admin = adminOf(e, caller, options.admins);
+  if (!admin) return rpcError(null, { code: ErrorCode.Forbidden, message: `${caller.email.toLowerCase()} is not an admin` }, 403);
+  return { email: admin.email, client: caller.client };
 }
 
 function parseRequest(body: unknown): { request: Request_ } | { error: RpcError } {

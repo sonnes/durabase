@@ -96,7 +96,7 @@ export async function authenticate(request: Request, secret: string | undefined,
   if (header?.startsWith("Bearer ")) {
     const caller = await verifyAccess(secret, header.slice(7).trim());
     if (!caller) return { auth: ANON, cookies: [] };
-    const { sid, ...auth } = caller;
+    const { sid, client: _, ...auth } = caller;
     return { auth, sid, cookies: [] };
   }
 
@@ -112,7 +112,7 @@ export async function authenticate(request: Request, secret: string | undefined,
   if (access) {
     const caller = await verifyAccess(secret, access);
     if (caller) {
-      const { sid, ...auth } = caller;
+      const { sid, client: _, ...auth } = caller;
       return { auth, sid, cookies: [] };
     }
   }

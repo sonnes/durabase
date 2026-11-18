@@ -31,6 +31,41 @@ export type Tables = {
     };
     relationships: Record<never, never>;
   };
+  oauth_codes: {
+    row: {
+      code_hash: string;
+      user_id: string;
+      client_id: string;
+      client_name: string;
+      redirect_uri: string;
+      code_challenge: string;
+      resource: string;
+      expires_at: number;
+    };
+    insert: {
+      code_hash: string;
+      user_id: string;
+      client_id: string;
+      client_name: string;
+      redirect_uri: string;
+      code_challenge: string;
+      resource: string;
+      expires_at: number;
+    };
+    update: {
+      code_hash?: string;
+      user_id?: string;
+      client_id?: string;
+      client_name?: string;
+      redirect_uri?: string;
+      code_challenge?: string;
+      resource?: string;
+      expires_at?: number;
+    };
+    relationships: {
+      users: "one";
+    };
+  };
   sessions: {
     row: {
       id: string;
@@ -40,6 +75,8 @@ export type Tables = {
       not_after: number;
       revoked_at: number | null;
       created_at: number;
+      client_id: string | null;
+      client_name: string | null;
     };
     insert: {
       id: string;
@@ -49,6 +86,8 @@ export type Tables = {
       not_after: number;
       revoked_at?: number | null;
       created_at: number;
+      client_id?: string | null;
+      client_name?: string | null;
     };
     update: {
       id?: string;
@@ -58,6 +97,8 @@ export type Tables = {
       not_after?: number;
       revoked_at?: number | null;
       created_at?: number;
+      client_id?: string | null;
+      client_name?: string | null;
     };
     relationships: {
       users: "one";
@@ -86,6 +127,7 @@ export type Tables = {
       last_sign_in_at?: number | null;
     };
     relationships: {
+      oauth_codes: "many";
       sessions: "many";
     };
   };
@@ -131,6 +173,15 @@ export const migrations: Migration[] = [
     name: "wrong_codes",
     statements: [
       "CREATE TABLE \"wrong_codes\" (\n  \"email\" text primary key,\n  \"since\" integer not null,\n  \"count\" integer not null\n)",
+    ],
+  },
+  {
+    version: 3,
+    name: "oauth",
+    statements: [
+      "CREATE TABLE \"oauth_codes\" (\n  \"code_hash\" text primary key,\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"client_name\" text not null,\n  \"redirect_uri\" text not null,\n  \"code_challenge\" text not null,\n  \"resource\" text not null,\n  \"expires_at\" integer not null\n)",
+      "ALTER TABLE \"sessions\" ADD COLUMN \"client_id\" text",
+      "ALTER TABLE \"sessions\" ADD COLUMN \"client_name\" text",
     ],
   },
 ];

@@ -14,10 +14,10 @@ import { DEFAULT_SECRET } from "../names";
 import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type RpcError, type RpcResponse } from "../protocol";
 import { migrations } from "./auth.gen";
 import * as functions from "./functions";
-import type { Refreshed, User, Verified } from "./functions";
+import type { Exchanged, Refreshed, User, Verified } from "./functions";
 import { CODE_MINUTES } from "./functions";
 import { isLocalOrigin } from "./session";
-import { codeHash, linkHash, randomCode, randomToken } from "./tokens";
+import { codeHash, linkHash, pkceChallenge, randomCode, randomToken, sha256 } from "./tokens";
 
 export interface SignInEmail {
   email: string;
@@ -58,6 +58,14 @@ function defaultEmail(m: SignInEmail): { subject: string; text: string } {
 
 export function normalEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+export interface OAuthGrant {
+  client_id: string;
+  client_name: string;
+  redirect_uri: string;
+  code_challenge: string;
+  resource: string;
 }
 
 type Stub = { rpc(body: unknown): Promise<RpcResponse | RpcResponse[] | undefined> };
@@ -128,8 +136,27 @@ export function auth(options: AuthOptions) {
       return (await this.call("verify", { link_hash: await linkHash(token, nonce) })) as Verified;
     }
 
-    async refresh(sid: string, counter: number): Promise<Refreshed> {
-      return (await this.call("refresh", { sid, counter })) as Refreshed;
+    // clientId is the OAuth client of the session. A browser gives none.
+    async refresh(sid: string, counter: number, clientId?: string): Promise<Refreshed> {
+      return (await this.call("refresh", { sid, counter, client_id: clientId })) as Refreshed;
+    }
+
+    // Makes an OAuth code for the user, and gives it. The Auth DO keeps only
+    // its hash.
+    async oauthGrant(userId: string, grant: OAuthGrant): Promise<string> {
+      const code = randomToken();
+      await this.call("oauth_grant", { ...grant, user_id: userId, code_hash: await sha256(`oauth.${code}`) });
+      return code;
+    }
+
+    // Takes an OAuth code and the PKCE verifier, and opens a session of the
+    // client.
+    async oauthExchange(code: string, verifier: string, check: { client_id: string; redirect_uri: string; resource?: string }): Promise<Exchanged> {
+      return (await this.call("oauth_exchange", {
+        ...check,
+        code_hash: await sha256(`oauth.${code}`),
+        code_challenge: await pkceChallenge(verifier),
+      })) as Exchanged;
     }
 
     async signOut(sid: string): Promise<void> {
