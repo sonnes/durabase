@@ -225,7 +225,8 @@ function splitList(text: string): string[] {
   let start = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '"') quoted = !quoted;
+    if (quoted && ch === "\\") i++;
+    else if (ch === '"') quoted = !quoted;
     else if (!quoted && ch === "(") depth++;
     else if (!quoted && ch === ")") depth--;
     else if (!quoted && depth === 0 && ch === ",") {
@@ -237,9 +238,10 @@ function splitList(text: string): string[] {
   return parts.filter((p) => p.length > 0);
 }
 
+// "a,b" → a,b. In quotes, a backslash keeps the next character: "say \"hi\"".
 function unquote(value: string): string {
   const isQuoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"');
-  return isQuoted ? value.slice(1, -1) : value;
+  return isQuoted ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value;
 }
 
 // The HTTP status of each durabase error. Each other code gives 500.

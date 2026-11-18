@@ -1,22 +1,21 @@
 // The JS client, in the style of supabase-js:
 //
-//   const db = createClient<Database>("db://shop");           // in the browser: POST /db/shop
+//   const db = createClient<Database>("db://shop");           // in the browser: REST on /db/shop
 //   const db = createClient<Database>("db://shop", { env });  // in the Worker: the binding DB
 //   const { data, error } = await db.from("orders").select("id", "state").eq("state", "paid");
 //   const { data: order } = await db.rpc("create_order", { items, customer });
 //
-// Each call goes to the Database DO as JSON-RPC 2.0. A client with a binding
-// is the service role and skips the policies. A client over HTTP sends the
-// session cookie, and the policies apply.
+// A client with a binding calls the Database DO over Workers RPC. It is the
+// service role and skips the policies. A client over HTTP sends REST requests
+// (rest-client.ts) with the session cookie, and the policies apply.
 
 import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, type RpcBody, type RpcResponse } from "./protocol";
+import { restTransport, type Transport } from "./rest-client";
 import { Query, type ClientTable } from "./query";
 import type { AnyDatabase, DatabaseShape, Result, TableName } from "./types";
 import { FilesClient } from "./files/client";
 import type { FilesBindings } from "./files/ops";
 import { BINDINGS, parseUri, routeOf } from "./uri";
-
-type Transport = (body: RpcBody) => Promise<RpcResponse | RpcResponse[] | undefined>;
 
 // The binding of any durabase DO: a Database or a Mailbox.
 type AnyNamespace = DurableObjectNamespace<any>;
@@ -58,18 +57,6 @@ export const DEFAULT_NAME = "db";
 
 type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
-function post(fetchFn: FetchFn, url: string, headers: Record<string, string> = {}): Transport {
-  return async (body) => {
-    const res = await fetchFn(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    });
-    if (res.status === 204) return undefined;
-    return (await res.json()) as RpcResponse | RpcResponse[];
-  };
-}
-
 // A transport over HTTP, and the URL of db.auth.
 interface Http {
   fetch: FetchFn;
@@ -91,17 +78,18 @@ function uriTransport(uri: string, options: ClientOptions): { transport: Transpo
     fetch: options.fetch ?? ((input, init) => fetch(input, init)),
     origin: options.origin ?? "",
   };
-  return { transport: post(http.fetch, `${http.origin}${routeOf(address)}`), http };
+  return { transport: restTransport(http.fetch, `${http.origin}${routeOf(address)}`), http };
 }
 
 function transportFor(target: Exclude<Target, string>, options: ClientOptions): Transport {
   if (Object.hasOwn(target, "fetcher")) {
     const t = target as { fetcher: { fetch: FetchFn }; url?: string };
-    return post((input, init) => t.fetcher.fetch(input, init), t.url ?? "https://durabase/db");
+    const url = t.url ?? `https://durabase/db/${encodeURIComponent(options.name ?? DEFAULT_NAME)}`;
+    return restTransport((input, init) => t.fetcher.fetch(input, init), url);
   }
   if (Object.hasOwn(target, "url")) {
     const t = target as { url: string; headers?: Record<string, string> };
-    return post((input, init) => fetch(input, init), t.url, t.headers);
+    return restTransport((input, init) => fetch(input, init), t.url, t.headers);
   }
   const ns = target as unknown as DurableObjectNamespace;
   return async (body) => {
