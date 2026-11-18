@@ -21,15 +21,15 @@ import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
 import { authenticate, clearCookies, clearSignInCookie, isLocalOrigin, readNonce, sameOrigin, sessionCookies, signInCookie, type Session } from "./auth/session";
 import { MIN_SECRET, randomToken } from "./auth/tokens";
-import { MAX_BODY, readJson } from "./body";
 import { createListed } from "./create";
 import type { DatabaseRpc } from "./database";
 import type { FilesBindings } from "./files/ops";
 import { serveFiles } from "./files/serve";
 import { DEFAULT_LIMIT, limitRequest, type Limiter } from "./limit";
+import { MAX_BODY, readOptionalJson, restError, withCookies } from "./http";
 import { ErrorCode, type RpcError } from "./protocol";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
-import { parseRest, restError, restResponse } from "./rest";
+import { parseRest, restResponse } from "./rest";
 import { BINDINGS, parseRoute, type Address } from "./uri";
 
 export interface ServeOptions {
@@ -108,9 +108,9 @@ async function serveRest(
 ): Promise<Response> {
   const hasBody = request.method === "POST" || request.method === "PATCH";
   let body: unknown;
-  if (hasBody && request.body !== null && request.headers.get("content-length") !== "0") {
-    const read = await readJson(request, maxBody);
-    if (!read.ok) return restError(read.error, read.status === 413 ? 413 : 400);
+  if (hasBody) {
+    const read = await readOptionalJson(request, maxBody);
+    if (!read.ok) return restError(read.error, read.status);
     body = read.value;
   }
   const parsed = parseRest({
@@ -151,9 +151,9 @@ async function serveAuth(
   if (!sameOrigin(request)) return restError({ code: ErrorCode.Forbidden, message: "the request must come from a page of this site" }, 403);
 
   let params: Record<string, unknown> = {};
-  if (action.method === "POST" && request.body !== null && request.headers.get("content-length") !== "0") {
-    const read = await readJson(request, maxBody);
-    if (!read.ok) return restError(read.error, read.status === 413 ? 413 : 400);
+  const read = action.method === "POST" ? await readOptionalJson(request, maxBody) : { ok: true as const, value: undefined };
+  if (!read.ok) return restError(read.error, read.status);
+  if (read.value !== undefined) {
     const isObject = typeof read.value === "object" && read.value !== null && !Array.isArray(read.value);
     if (!isObject) return restError({ code: ErrorCode.InvalidParams, message: "the body must be one JSON object" }, 400);
     params = read.value as Record<string, unknown>;
@@ -271,10 +271,6 @@ function userOf(session: Session) {
   return { id: sub, email, role, groups };
 }
 
-function withCookies(res: Response, cookies: string[]): Response {
-  for (const c of cookies) res.headers.append("set-cookie", c);
-  return res;
-}
 
 
 function binding<T>(env: Env, name: string): T {

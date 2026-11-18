@@ -84,6 +84,7 @@ describe("the service role", () => {
 
     const forged = await SELF.fetch(link!.replace(/sig=.+$/, "sig=AAAA"));
     expect(forged.status).toBe(403);
+    expect(await forged.json()).toEqual({ code: -32005, message: "the link is not valid or expired" });
 
     await printables.upload(name, "%PDF-2", { contentType: "application/pdf", upsert: true });
     expect((await SELF.fetch(link!)).status).toBe(404);
@@ -115,7 +116,9 @@ describe("uploads over HTTP", () => {
     const name = freshName();
     const asha = await bearer("asha");
     const first = await put(name, "one", { authorization: asha });
-    expect((await put(name, "two", { authorization: asha })).status).toBe(409);
+    const exists = await put(name, "two", { authorization: asha });
+    expect(exists.status).toBe(409);
+    expect(exists.body).toEqual({ error: { code: -32008, message: `the file exists: ${name}` } });
     expect((await put(name, "two", { authorization: await bearer("ravi"), "x-upsert": "true" })).status).toBe(403);
 
     const second = await put(name, "two", { authorization: asha, "x-upsert": "true" });
@@ -160,7 +163,9 @@ describe("downloads", () => {
     await printables.upload(name, "%PDF", { contentType: "application/pdf" });
     const url = `${ORIGIN}/files/printables/${name}`;
 
-    expect((await SELF.fetch(url)).status).toBe(404);
+    const anon = await SELF.fetch(url);
+    expect(anon.status).toBe(404);
+    expect(await anon.json()).toEqual({ code: -32007, message: `no file: files://printables/${name}` });
     expect((await SELF.fetch(url, { headers: { authorization: await bearer("asha") } })).status).toBe(404);
     const buyer = await SELF.fetch(url, { headers: { authorization: await bearer("asha", ["buyer"]) } });
     expect(buyer.status).toBe(200);

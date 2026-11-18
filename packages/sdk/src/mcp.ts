@@ -21,8 +21,8 @@ import type { AuthDO } from "./auth/auth";
 import { oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
 import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
-import { MAX_BODY, readJson } from "./body";
 import { filesEnv } from "./files/ops";
+import { MAX_BODY, readJson } from "./http";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
 import { ErrorCode, type Id, type RpcError } from "./protocol";
 import { BINDINGS, parseUri } from "./uri";
@@ -99,10 +99,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
   if (caller instanceof Response) return caller;
 
   const read = await readJson(request, MAX_BODY);
-  if (!read.ok) {
-    const status = read.status === 413 ? 413 : 400;
-    return rpcError(null, read.error, status);
-  }
+  if (!read.ok) return rpcError(null, read.error, read.status);
   const parsed = parseRequest(read.value);
   if ("error" in parsed) return rpcError(null, parsed.error, 400);
   const req = parsed.request;

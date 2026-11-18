@@ -16,6 +16,7 @@
 // A filter value stays a string. SQLite converts it to the type of the
 // column, so amount_paise=gte.100 compares numbers.
 
+import { restError, statusOf } from "./http";
 import { ErrorCode, Op, type Call, type Column, type RowsResult, type RpcError, type RpcResponse } from "./protocol";
 
 // The largest batch, in calls.
@@ -244,28 +245,6 @@ function unquote(value: string): string {
   return isQuoted ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value;
 }
 
-// The HTTP status of each durabase error. Each other code gives 500.
-const STATUS: Record<number, number> = {
-  [ErrorCode.ParseError]: 400,
-  [ErrorCode.InvalidRequest]: 400,
-  [ErrorCode.InvalidParams]: 400,
-  [ErrorCode.Forbidden]: 403,
-  [ErrorCode.NotFound]: 404,
-  [ErrorCode.MethodNotFound]: 404,
-  [ErrorCode.RowCount]: 406,
-  [ErrorCode.SqlError]: 409,
-  [ErrorCode.FunctionError]: 422,
-  [ErrorCode.RateLimited]: 429,
-};
-
-export function statusOf(error: RpcError): number {
-  return STATUS[error.code] ?? 500;
-}
-
-export function restError(error: RpcError, status = statusOf(error)): Response {
-  return Response.json(error, { status });
-}
-
 // The response of a REST request, from the answer of the DO.
 export function restResponse(request: Extract<RestRequest, { ok: true }>, answer: RpcResponse | RpcResponse[] | undefined): Response {
   const answers = answer === undefined ? [] : Array.isArray(answer) ? answer : [answer];
@@ -273,7 +252,7 @@ export function restResponse(request: Extract<RestRequest, { ok: true }>, answer
   if (failedAt >= 0) {
     const error = (answers[failedAt] as { error: RpcError }).error;
     const body = request.kind === "batch" ? { ...error, failed: failedAt } : error;
-    return Response.json(body, { status: statusOf(error) });
+    return restError(body, statusOf(error));
   }
   const results = answers.map((a) => (a as { result: unknown }).result);
   if (request.kind === "batch") return Response.json(results);

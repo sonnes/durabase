@@ -20,6 +20,7 @@
 // Each user of the realm can sign in to it, and no admin check applies.
 
 import { z } from "zod";
+import { withCookies } from "../http";
 import type { RpcError } from "../protocol";
 import { adminOf } from "../admin/admins";
 import type { AuthDO } from "./auth";
@@ -347,8 +348,7 @@ async function allowFor(ctx: Context, grant: Grant, user: User, cookies: string[
     nonce: grant.nonce,
   });
   const res = redirectTo(grant.redirectUri, { code, state: grant.state, iss: ctx.url.origin });
-  for (const c of cookies) res.headers.append("set-cookie", c);
-  return res;
+  return withCookies(res, cookies);
 }
 
 function redirectTo(uri: string, params: Record<string, string | null>): Response {
@@ -476,8 +476,7 @@ function page(status: number, body: string, cookies: string[] = []): Response {
       "referrer-policy": "no-referrer",
     },
   });
-  for (const c of cookies) res.headers.append("set-cookie", c);
-  return res;
+  return withCookies(res, cookies);
 }
 
 function errorPage(status: number, message: string): Response {

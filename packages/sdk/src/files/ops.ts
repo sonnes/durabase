@@ -148,5 +148,5 @@ export async function signedUrl(
 }
 
 export function notFound(bucket: string, name: string): RpcError {
-  return { code: ErrorCode.InvalidParams, message: `no file: files://${bucket}/${name}`, data: { reason: "not-found" } };
+  return { code: ErrorCode.NotFound, message: `no file: files://${bucket}/${name}` };
 }

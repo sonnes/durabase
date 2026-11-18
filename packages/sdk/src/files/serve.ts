@@ -11,9 +11,10 @@
 
 import type { Session } from "../auth/session";
 import { verifyFile } from "../auth/tokens";
+import { restError, withCookies } from "../http";
 import { callerError, ErrorCode, type RpcError } from "../protocol";
 import type { Address } from "../uri";
-import { filesEnv, head, isPublic, list, r2Key, remove, upload, type FilesBindings, type FilesEnv } from "./ops";
+import { filesEnv, head, isPublic, list, notFound, r2Key, remove, upload, type FilesBindings, type FilesEnv } from "./ops";
 
 // A file can hold HTML or SVG from a user. These headers stop it from
 // running script on the site.
@@ -35,13 +36,13 @@ export async function serveFiles(
   const name = route.path.join("/");
 
   if (name === "") {
-    if (request.method !== "GET") return fail({ code: ErrorCode.InvalidRequest, message: `use GET /files/${bucket} to list the files` }, 405);
+    if (request.method !== "GET") return restError({ code: ErrorCode.InvalidRequest, message: `use GET /files/${bucket} to list the files` }, 405);
     return listFiles(request, fe, bucket, session);
   }
   if (request.method === "GET" || request.method === "HEAD") return download(request, fe, bucket, name, secret, session);
   if (request.method === "PUT") return put(request, fe, bucket, name, session);
   if (request.method === "DELETE") return removeFile(request, fe, bucket, name, session);
-  return fail({ code: ErrorCode.InvalidRequest, message: "use GET, PUT or DELETE" }, 405);
+  return restError({ code: ErrorCode.InvalidRequest, message: "use GET, PUT or DELETE" }, 405);
 }
 
 async function download(
@@ -59,29 +60,29 @@ async function download(
 
   if (version && exp && sig) {
     const valid = secret !== undefined && (await verifyFile(secret, `${bucket}/${name}/${version}`, Number(exp), sig));
-    if (!valid) return new Response("the link is not valid or expired", { status: 403 });
-    return respond(request, await fe.bucket.get(r2Key(bucket, name, version)), "private, max-age=60");
+    if (!valid) return restError({ code: ErrorCode.Forbidden, message: "the link is not valid or expired" });
+    return respond(request, bucket, name, await fe.bucket.get(r2Key(bucket, name, version)), "private, max-age=60");
   }
   const open = await isPublic(fe, bucket);
   if (version && open) {
     const object = await fe.bucket.get(r2Key(bucket, name, version));
     // A public file of one version never changes.
-    if (object) return respond(request, object, "public, max-age=31536000, immutable");
+    if (object) return respond(request, bucket, name, object, "public, max-age=31536000, immutable");
   }
 
   const s = await session();
   const row = await head(fe, s.auth, { bucket, name });
-  if (!row.ok) return new Response(callerError(row.error).message, { status: 400 });
-  if (!row.value || (version && version !== row.value.version)) return withCookies(new Response("not found", { status: 404 }), s.cookies);
+  if (!row.ok) return restError(callerError(row.error));
+  if (!row.value || (version && version !== row.value.version)) return withCookies(restError(notFound(bucket, name)), s.cookies);
   const object = await fe.bucket.get(r2Key(bucket, name, row.value.version));
   // A shared cache keeps a public answer for each visitor. An answer with the
   // new cookies of a session is for one browser only.
   const shared = open && s.cookies.length === 0;
-  return withCookies(respond(request, object, shared ? "public, max-age=60" : "private, no-store"), s.cookies);
+  return withCookies(respond(request, bucket, name, object, shared ? "public, max-age=60" : "private, no-store"), s.cookies);
 }
 
-function respond(request: Request, object: R2ObjectBody | null, cache: string): Response {
-  if (!object) return new Response("not found", { status: 404 });
+function respond(request: Request, bucket: string, name: string, object: R2ObjectBody | null, cache: string): Response {
+  if (!object) return restError(notFound(bucket, name));
   const headers = new Headers(SAFE_HEADERS);
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
@@ -93,7 +94,7 @@ function respond(request: Request, object: R2ObjectBody | null, cache: string): 
 async function put(request: Request, fe: FilesEnv, bucket: string, name: string, session: () => Promise<Session>): Promise<Response> {
   const size = Number(request.headers.get("content-length"));
   if (!request.body || !Number.isSafeInteger(size) || size < 0) {
-    return fail({ code: ErrorCode.InvalidParams, message: "an upload needs a body with a Content-Length" }, 411);
+    return restError({ code: ErrorCode.InvalidParams, message: "an upload needs a body with a Content-Length" }, 411);
   }
   const s = await session();
   const r = await upload(fe, s.auth, {
@@ -115,7 +116,7 @@ async function listFiles(request: Request, fe: FilesEnv, bucket: string, session
     if (raw === null) continue;
     // list() keeps each number in its range, as for the service role.
     const n = Number(raw);
-    if (raw === "" || !Number.isFinite(n)) return fail({ code: ErrorCode.InvalidParams, message: `${key} needs a number` }, 400);
+    if (raw === "" || !Number.isFinite(n)) return restError({ code: ErrorCode.InvalidParams, message: `${key} needs a number` });
     numbers[key] = n;
   }
   const s = await session();
@@ -130,26 +131,5 @@ async function removeFile(request: Request, fe: FilesEnv, bucket: string, name: 
 }
 
 function outcome(r: { ok: true; value: unknown } | { ok: false; error: RpcError }): Response {
-  return r.ok ? json(r.value) : fail(callerError(r.error), status(r.error));
+  return r.ok ? Response.json(r.value) : restError(callerError(r.error));
 }
-
-function fail(error: RpcError, statusCode = status(error)): Response {
-  return json(error, statusCode);
-}
-
-function status(error: RpcError): number {
-  if (error.code === ErrorCode.Forbidden) return 403;
-  if ((error.data as { reason?: string } | undefined)?.reason === "not-found") return 404;
-  if ((error.data as { reason?: string } | undefined)?.reason === "exists") return 409;
-  return 400;
-}
-
-function json(body: unknown, statusCode = 200): Response {
-  return Response.json(body, { status: statusCode });
-}
-
-function withCookies(res: Response, cookies: string[]): Response {
-  for (const c of cookies) res.headers.append("set-cookie", c);
-  return res;
-}
-

@@ -6,6 +6,7 @@
 // the limit is not exact. The Auth DO keeps the exact limits of one email
 // address in SQLite (auth/functions.ts).
 
+import { restError } from "./http";
 import { ErrorCode } from "./protocol";
 
 // The part of a Rate Limiting binding that durabase uses.
@@ -32,8 +33,9 @@ export async function limitRequest(request: Request, limiter: Limiter | undefine
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
   const { success } = await limiter.limit({ key: `${ip} ${key ?? new URL(request.url).pathname}` });
   if (success) return undefined;
-  return Response.json(
+  return restError(
     { code: ErrorCode.RateLimited, message: `too many requests. Try again in ${RETRY_SECONDS} seconds.` },
-    { status: 429, headers: { "retry-after": String(RETRY_SECONDS) } },
+    429,
+    { "retry-after": String(RETRY_SECONDS) },
   );
 }

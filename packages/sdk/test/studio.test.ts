@@ -90,6 +90,13 @@ describe("create and remove", () => {
     const out = await call(await admin(), "db.rows", {});
     expect(out.error).toEqual({ code: ErrorCode.MethodNotFound, message: "unknown action: db.rows" });
   });
+
+  it("gives 400 for a body that is not JSON", async () => {
+    const headers = { origin: ORIGIN, "content-type": "application/json", cookie: await admin() };
+    const res = await SELF.fetch(`${ORIGIN}/_durabase/rpc`, { method: "POST", headers, body: "{" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: ErrorCode.ParseError, message: "the body is not JSON" } });
+  });
 });
 
 describe("me", () => {

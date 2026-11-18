@@ -330,7 +330,7 @@ An error has an HTTP status and a JSON body with the code of the Durable Object:
 | 403 | `-32005` |
 | 404 | `-32601`, `-32007` |
 | 406 | `-32004` |
-| 409 | `-32002` |
+| 409 | `-32002`, `-32008` |
 | 422 | `-32003` |
 | 429 | `-32006` |
 | 500 | Each other code |
@@ -774,7 +774,8 @@ The Durable Object accepts only the table and column names of its schema. Each v
 | -32004 | `single()` got no row, or more than one row. |
 | -32005 | A policy refused the call. |
 | -32006 | The caller sent too many requests. |
-| -32007 | The database, the realm or the mailbox does not exist. |
+| -32007 | The database, the realm, the mailbox or the file does not exist. |
+| -32008 | The file exists. |
 | -32603 | An internal error. |
 
 A caller over HTTP gets a fixed message for `-32000`, `-32002` and `-32603`. If a function throws an error that is not a `DurabaseError`, the caller gets `the function <name> failed`. The message of SQLite or of the exception goes to the log of the Worker. To give a message to a caller over HTTP, throw a `DurabaseError` in the function. Code with a binding gets each message.

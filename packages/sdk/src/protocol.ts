@@ -17,8 +17,11 @@ export const ErrorCode = {
   Forbidden: -32005,
   // The caller sent too many requests.
   RateLimited: -32006,
-  // Nobody created the database, realm or mailbox of the call.
+  // Nobody created the database, realm or mailbox of the call, or the file
+  // does not exist.
   NotFound: -32007,
+  // The file exists.
+  Conflict: -32008,
   InternalError: -32603,
 } as const;
 

@@ -21,10 +21,10 @@ import { adminOf, ADMIN_GROUP } from "../admin/admins";
 import { runAction, type Answer } from "../admin/catalog";
 import type { AuthDO } from "../auth/auth";
 import { authenticate } from "../auth/session";
-import { MAX_BODY, readJson } from "../body";
 import { createListed } from "../create";
 import type { DatabaseRpc } from "../database";
 import type { FilesBindings } from "../files/ops";
+import { MAX_BODY, readJson, withCookies } from "../http";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "../names";
 import { ErrorCode, type RpcError } from "../protocol";
 import { BINDINGS, type Scheme } from "../uri";
@@ -90,24 +90,20 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   const authDO = () => authNs.get(authNs.idFromName(realm));
 
   const session = await authenticate(request, secret, authDO);
-  const withCookies = (res: Response) => {
-    for (const c of session.cookies) res.headers.append("set-cookie", c);
-    return res;
-  };
   if (session.auth.role !== "authenticated") {
-    return withCookies(failed({ code: ErrorCode.Forbidden, message: "sign in first" }, 401));
+    return withCookies(failed({ code: ErrorCode.Forbidden, message: "sign in first" }, 401), session.cookies);
   }
   const user = session.auth;
   const admin = adminOf(e, user, options.admins);
   if (!admin) {
-    return withCookies(failed({ code: ErrorCode.Forbidden, message: `${user.email.toLowerCase()} is not an admin` }, 403));
+    return withCookies(failed({ code: ErrorCode.Forbidden, message: `${user.email.toLowerCase()} is not an admin` }, 403), session.cookies);
   }
 
   const body = await readJson(request, MAX_BODY);
-  if (!body.ok) return withCookies(failed(body.error, body.status));
+  if (!body.ok) return withCookies(failed(body.error, body.status), session.cookies);
   const call = body.value as { method?: unknown; params?: unknown };
   if (typeof call !== "object" || call === null || typeof call.method !== "string") {
-    return withCookies(failed({ code: ErrorCode.InvalidRequest, message: "the body needs a method" }, 400));
+    return withCookies(failed({ code: ErrorCode.InvalidRequest, message: "the body needs a method" }, 400), session.cookies);
   }
   const params = typeof call.params === "object" && call.params !== null ? call.params : {};
 
@@ -131,7 +127,7 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
     const ctx = { env: e, options: { ...options, realm }, actor: admin.email, origin: url.origin, secret };
     answer = await runAction(ctx, call.method, params);
   }
-  return withCookies(Response.json(answer, { headers: { "cache-control": "no-store" } }));
+  return withCookies(Response.json(answer, { headers: { "cache-control": "no-store" } }), session.cookies);
 }
 
 function failed(error: RpcError, status: number): Response {

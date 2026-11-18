@@ -258,7 +258,7 @@ export function files(options: FilesOptions) {
       const old = this.#row(a.bucket, a.name);
       const sql = this.ctx.storage.sql;
       if (old && !a.upsert) {
-        throw new Refused({ code: ErrorCode.InvalidParams, message: `the file exists: ${a.name}`, data: { reason: "exists" } });
+        throw new Refused({ code: ErrorCode.Conflict, message: `the file exists: ${a.name}` });
       }
       const owner = auth.role === "authenticated" ? auth.sub : null;
       if (old) {
