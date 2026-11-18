@@ -24,6 +24,7 @@ import { serveFiles } from "./files/serve";
 import { DEFAULT_LIMIT, limitRequest, type Limiter } from "./limit";
 import { ErrorCode, type Id, type RpcError, type RpcResponse } from "./protocol";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
+import { parseRest, restError, restResponse } from "./rest";
 import { BINDINGS, parseRoute, type Address } from "./uri";
 
 // The largest batch of /db, in calls.
@@ -85,7 +86,9 @@ export async function serve(request: Request, env: unknown, options: ServeOption
     case "files":
       return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO), maxBody);
     case "db": {
-      if (route.path.length > 0) return undefined;
+      if (route.path.length > 0) {
+        return serveRest(request, e, route, options, maxBody, () => authenticate(request, secret, authDO));
+      }
       if (request.method !== "POST") return rpcError(null, ErrorCode.InvalidRequest, "use POST with a JSON-RPC 2.0 body", 405);
       const body = await readJson(request, maxBody);
       if (!body.ok) return rpcError(null, body.error.code, body.error.message, body.status);
@@ -105,6 +108,40 @@ export async function serve(request: Request, env: unknown, options: ServeOption
       return withCookies(Response.json(result, { status: missing ? 404 : 200 }), session.cookies);
     }
   }
+}
+
+// A REST request of /db/<name>/…: one call, or one batch, of the Database DO.
+async function serveRest(
+  request: Request,
+  e: Env,
+  route: Address,
+  options: ServeOptions,
+  maxBody: number,
+  session: () => Promise<Session>,
+): Promise<Response> {
+  const hasBody = request.method === "POST" || request.method === "PATCH";
+  let body: unknown;
+  if (hasBody && request.body !== null && request.headers.get("content-length") !== "0") {
+    const read = await readJson(request, maxBody);
+    if (!read.ok) return restError(read.error, read.status === 413 ? 413 : 400);
+    body = read.value;
+  }
+  const parsed = parseRest({
+    method: request.method,
+    path: route.path,
+    query: new URL(request.url).searchParams,
+    body,
+    prefer: request.headers.get("prefer"),
+  });
+  if (!parsed.ok) return restError(parsed.error, parsed.status);
+
+  const s = await session();
+  const ns = binding<DurableObjectNamespace>(e, options.bindings?.db ?? BINDINGS.db);
+  const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
+  const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
+  const envelopes = parsed.calls.map((c, i) => ({ jsonrpc: "2.0", id: i, method: c.method, params: c.params }));
+  const answer = await stub.rpcAs(parsed.kind === "batch" ? envelopes : envelopes[0], s.auth);
+  return withCookies(restResponse(parsed, answer), s.cookies);
 }
 
 async function serveAuth(
