@@ -24,14 +24,15 @@ create table codes (
   code_hash text not null,
   email text not null,
   expires_at integer not null,
-  -- The wrong codes so far. After 5, the code stops.
+  -- The wrong codes so far. After TRIES_PER_CODE, the code stops.
   tries integer not null default 0,
   created_at integer not null
 );
 create index codes_email on codes (email, created_at);
 
 -- One row for each address that got a wrong code in the last 24 hours. After
--- 20 wrong codes, no code of the address signs in until the 24 hours end.
+-- WRONG_CODES_PER_DAY wrong codes (functions.ts), no code of the address
+-- signs in until the 24 hours end.
 create table wrong_codes (
   email text primary key,
   -- The time of the first wrong code of the 24 hours.
@@ -57,7 +58,7 @@ create table sessions (
 create index sessions_user on sessions (user_id);
 
 -- One row for each OAuth authorization code that is open. The code works one
--- time, for 60 seconds.
+-- time, for OAUTH_CODE_MS (functions.ts).
 create table oauth_codes (
   -- SHA-256 of the code.
   code_hash text primary key,

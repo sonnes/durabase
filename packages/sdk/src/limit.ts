@@ -9,12 +9,10 @@
 import { restError } from "./http";
 import { ErrorCode } from "./protocol";
 
-// The part of a Rate Limiting binding that durabase uses.
 export interface Limiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-// The default binding of the limiter.
 export const DEFAULT_LIMIT = "DURABASE_LIMIT";
 
 // The period of a Rate Limiting binding is 10 or 60 seconds. The binding does

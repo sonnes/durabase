@@ -49,12 +49,10 @@ export async function isPublic(fe: FilesEnv, bucket: string): Promise<boolean> {
   return known;
 }
 
-// The R2 key of one version of a file.
 export function r2Key(bucket: string, name: string, version: string): string {
   return `${bucket}/${name}/${version}`;
 }
 
-// The path of a file in a URL: /files/media/avatars/asha.jpg
 export interface Uploaded {
   name: string;
   version: string;

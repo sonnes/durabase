@@ -83,7 +83,6 @@ export function auth(options: AuthOptions) {
   const render = options.email ?? defaultEmail;
 
   return class Auth extends Base {
-    // The realm is the name of the DO.
     get realm(): string {
       const name = this.ctx.id.name;
       if (!name) throw new Error("the Auth DO has no realm. Get its stub with idFromName(realm).");
@@ -147,15 +146,12 @@ export function auth(options: AuthOptions) {
       return (await this.call("refresh", { sid, counter, client_id: clientId })) as Refreshed;
     }
 
-    // Makes an OAuth code for the user, and gives it. The Auth DO keeps only
-    // its hash.
     async oauthGrant(userId: string, grant: OAuthGrant): Promise<string> {
       const code = randomToken();
       await this.call("oauth_grant", { ...grant, user_id: userId, code_hash: await oauthCodeHash(code) });
       return code;
     }
 
-    // True if the user allowed the OIDC client before.
     async oauthGranted(userId: string, clientId: string): Promise<boolean> {
       return (await this.call("oauth_granted", { user_id: userId, client_id: clientId })) as boolean;
     }

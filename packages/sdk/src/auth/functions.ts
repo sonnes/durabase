@@ -17,8 +17,8 @@ const DAY = 24 * HOUR;
 export const CODE_MINUTES = 10;
 export const CODES_PER_HOUR = 5;
 export const TRIES_PER_CODE = 5;
-// One code has 1,000,000 values. With this limit, a search for the code of
-// an address gets 20 tries in 24 hours.
+// One code has 1,000,000 values. This limit stops a search for the code of
+// an address.
 export const WRONG_CODES_PER_DAY = 20;
 export const SESSION_DAYS = 30;
 // A refresh token one step old still works for this time. Two tabs can
@@ -51,8 +51,8 @@ function toUser(row: { id: string; email: string; groups: string }): User {
 
 const StartInput = z.object({ email: z.string().email(), link_hash: z.string(), code_hash: z.string() });
 
-// Opens a sign-in. Refuses after 5 emails in 1 hour for one address. The
-// codes that the address has stay open.
+// Opens a sign-in. Refuses after CODES_PER_HOUR emails in 1 hour for one
+// address. The codes that the address has stay open.
 export const start = fn(StartInput, (tx, a) => {
   tx.sql("DELETE FROM codes WHERE expires_at < ?", tx.now - HOUR);
   tx.sql("DELETE FROM wrong_codes WHERE since <= ?", tx.now - DAY);
@@ -80,7 +80,7 @@ const VerifyInput = z.union([
 // Accepts a link or a code. On success, it removes the open codes of the
 // email, makes the user row if it is new, and opens a session.
 //
-// After 20 wrong codes in 24 hours, no code of the address signs in. A link
+// After WRONG_CODES_PER_DAY wrong codes in 24 hours, no code of the address signs in. A link
 // still signs in, because its token has 256 random bits.
 export const verify = fn(VerifyInput, (tx, a): Verified => {
   let email: string;
@@ -133,7 +133,7 @@ const RefreshInput = z.object({
 });
 
 // Moves the counter of the session on by 1. The token of the last step
-// still works for 1 minute, and gets the current counter. An older token is
+// still works for REUSE_MS, and gets the current counter. An older token is
 // a copy, of a thief or of the owner, so it ends the session.
 //
 // client_id is the OAuth client of the session. A browser gives none, so a
@@ -177,8 +177,7 @@ const GrantInput = z.object({
   nonce: z.string().nullable(),
 });
 
-// Keeps the hash of an OAuth code. The code works one time, for 1 minute.
-// An "id" code also keeps the grant of the client, so the next sign-in to
+// An "id" code keeps the grant of the client, so the next sign-in to
 // the client shows no consent page.
 export const oauth_grant = fn(GrantInput, (tx, a) => {
   tx.sql("DELETE FROM oauth_codes WHERE expires_at <= ?", tx.now);
@@ -192,7 +191,6 @@ export const oauth_grant = fn(GrantInput, (tx, a) => {
 
 const GrantedInput = z.object({ user_id: z.string(), client_id: z.string() });
 
-// True if the user allowed the OIDC client before.
 export const oauth_granted = fn(GrantedInput, (tx, a): boolean => {
   const row = tx.from("oauth_grants").select("created_at").eq("user_id", a.user_id).eq("client_id", a.client_id).maybeOne();
   return row !== null;

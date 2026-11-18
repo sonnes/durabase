@@ -148,7 +148,6 @@ function parseQuery(query: URLSearchParams): Query {
   return out;
 }
 
-// The response of a REST request, from the answer of the DO.
 export function restResponse(request: Extract<RestRequest, { ok: true }>, answer: RpcResponse | RpcResponse[]): Response {
   const answers = Array.isArray(answer) ? answer : [answer];
   const failedAt = answers.findIndex((a) => "error" in a && a.error.code !== ErrorCode.BatchRolledBack);

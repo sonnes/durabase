@@ -10,8 +10,8 @@
 //
 //   node -e 'crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign"]).then(k=>crypto.subtle.exportKey("jwk",k.privateKey)).then(j=>console.log(JSON.stringify(j)))'
 //
-// To change the key, set a new secret. Each ID token lasts 5 minutes, and a
-// client reads it one time, so no old key needs to stay.
+// To change the key, set a new secret. Each ID token lasts ID_TOKEN_SECONDS,
+// and a client reads it one time, so no old key needs to stay.
 
 import type { User } from "./functions";
 import { base64url } from "./tokens";
@@ -28,7 +28,6 @@ export const OIDC_METADATA = {
 interface SigningKey {
   kid: string;
   privateKey: CryptoKey;
-  // The public JWK, for the JWKS.
   publicJwk: JsonWebKey & { kid: string; use: "sig"; alg: "ES256" };
 }
 
@@ -85,7 +84,6 @@ interface IdTokenClaims {
   email_verified: true;
 }
 
-// An ID token for the client, with the email of the user.
 export async function signIdToken(
   key: SigningKey,
   claims: { issuer: string; user: User; clientId: string; nonce: string | null },

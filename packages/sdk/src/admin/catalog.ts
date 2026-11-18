@@ -35,9 +35,7 @@ export interface AdminOptions {
   realm?: string;
   // The realms. The default is [realm].
   realms?: string[];
-  // The addresses of the mailboxes.
   mailboxes?: string[];
-  // The names of the bindings.
   bindings?: Partial<Record<Scheme, string>> & FilesBindings;
 }
 
@@ -45,7 +43,6 @@ export interface AdminOptions {
 export interface AdminContext {
   // The bindings of the DOs, for create, remove and the Files DO.
   env: Record<string, unknown>;
-  // The secret, the realm and the Auth DO of the app.
   app: AppEnv;
   options: AdminOptions;
   // The email of the admin, for the audit rows.
@@ -62,8 +59,6 @@ interface Caller {
   via?: string;
 }
 
-// The context of the actions of one admin. It keeps only the options of the
-// catalog.
 export function adminContext(env: unknown, app: AppEnv, options: AdminOptions, caller: Caller): AdminContext {
   return {
     env: env as Record<string, unknown>,
@@ -154,14 +149,12 @@ async function rows(target: Target, params: object): Promise<Answer> {
   return "error" in out ? out : { result: (out.result as { rows: unknown[] }).rows };
 }
 
-// Writes an audit row after a change. detail gets the client of the call.
 async function audit(ctx: AdminContext, target: Target, action: string, path: string, detail?: object): Promise<void> {
   if ("error" in target) return;
   const full = ctx.via ? { ...detail, via: ctx.via } : detail;
   await target.stub.record(ctx.actor, action, path, full === undefined ? undefined : JSON.stringify(full));
 }
 
-// Runs a change, and writes the audit row if the change worked.
 async function change(ctx: AdminContext, target: Target, method: string, params: unknown, action: string, path: string, detail?: object): Promise<Answer> {
   const out = await call(target, method, params);
   if (!("error" in out)) await audit(ctx, target, action, path, detail);
@@ -536,14 +529,12 @@ export function findAction(name: string): Action | undefined {
   return BY_NAME.get(name);
 }
 
-// Runs the action of this name. An unknown name is MethodNotFound.
 export async function runAction(ctx: AdminContext, name: string, args: unknown): Promise<Answer> {
   const a = BY_NAME.get(name);
   if (!a) return { error: { code: ErrorCode.MethodNotFound, message: `unknown action: ${name}` } };
   return callAction(ctx, a, args);
 }
 
-// Parses the arguments, and runs the action.
 export async function callAction(ctx: AdminContext, a: Action, args: unknown): Promise<Answer> {
   const parsed = a.input.safeParse(args ?? {});
   if (!parsed.success) return { error: { code: ErrorCode.InvalidParams, message: issuesMessage(parsed.error) } };
@@ -577,7 +568,6 @@ export function uriAction(uri: string): { name: string; args: Record<string, unk
   return { name: "files.list", args: { bucket: authority } };
 }
 
-// The JSON Schema of the input of an action, for tools/list.
 export function inputSchema(a: Action): Record<string, unknown> {
   return inputJsonSchema(a.input);
 }

@@ -34,8 +34,8 @@ import { parseRest, restResponse } from "./rest/server";
 import { BINDINGS, parseRoute, type Address } from "./uri";
 
 export interface ServeOptions {
-  // The names of the bindings. The defaults are DB, MAILBOX, AUTH, FILES,
-  // FILES_BUCKET and DURABASE_LIMIT.
+  // The names of the bindings. The defaults are DB, AUTH, FILES, FILES_BUCKET
+  // and DURABASE_LIMIT.
   bindings?: {
     db?: string;
     auth?: string;
@@ -62,13 +62,11 @@ export async function serve(request: Request, env: unknown, options: ServeOption
   const createBindings = { db: options.bindings?.db, auth: options.bindings?.auth };
   await createListed(env as object, options.create, { bindings: createBindings });
   const route = parseRoute(new URL(request.url).pathname);
-  // serve() has no route for a Mailbox.
   if (!route || route.scheme === "mail") return undefined;
   const e = env as Env;
   const app = appEnv(env, options);
   const { secret, authDO } = app;
 
-  // The limit comes before each call to a Durable Object.
   const limiter = e[options.bindings?.limit ?? DEFAULT_LIMIT] as Limiter | undefined;
   const refused = await limitRequest(request, limiter, `${route.scheme}/${route.authority}`);
   if (refused) return refused;

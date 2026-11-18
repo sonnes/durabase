@@ -203,7 +203,6 @@ export function issuesMessage(error: z.ZodError): string {
   return error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message)).join("; ");
 }
 
-// The JSON Schema of the input of a zod schema.
 export function inputJsonSchema(schema: z.ZodType): Record<string, unknown> {
   return z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
 }

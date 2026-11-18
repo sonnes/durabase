@@ -58,7 +58,6 @@ export const DEFAULT_NAME = "db";
 
 type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
-// A transport over HTTP, and the URL of db.auth.
 interface Http {
   fetch: FetchFn;
   origin: string;

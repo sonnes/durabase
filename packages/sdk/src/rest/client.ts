@@ -77,7 +77,6 @@ interface RestRequest {
   init: RequestInit;
 }
 
-// The REST request of one call, on the database at base.
 export function toRequest(call: Call, base: string, headers: Record<string, string> = {}): RestRequest {
   if (call.method.startsWith(FUNCTION_PREFIX)) {
     const name = encodeURIComponent(call.method.slice(FUNCTION_PREFIX.length));

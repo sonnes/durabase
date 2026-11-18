@@ -6,7 +6,7 @@
 //   files://media/products/brick-kit/1.jpg
 //
 // Each URI has one route: the scheme, then the authority, then the path.
-// db://shop is POST /db/shop.
+// db://shop is /db/shop.
 
 export type Scheme = "db" | "mail" | "auth" | "files";
 const SCHEMES: readonly string[] = ["db", "mail", "auth", "files"];
@@ -67,7 +67,6 @@ export function filePath(bucket: string, name: string): string {
   return `${routeOf({ scheme: "files", authority: bucket, path: [] })}/${parts}`;
 }
 
-// The default binding of each scheme.
 export const BINDINGS: Record<Scheme, string> = {
   db: "DB",
   mail: "MAILBOX",

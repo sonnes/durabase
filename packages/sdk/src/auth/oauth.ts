@@ -49,7 +49,6 @@ interface OidcKey {
   value: string;
 }
 
-// The life of an access token of /mcp.
 const MCP_ACCESS_SECONDS = 60 * 60;
 
 const AUTHORIZE = "/oauth/authorize";
@@ -81,7 +80,6 @@ export function isOAuthPath(pathname: string, mcpPath: string): boolean {
   return paths.includes(pathname);
 }
 
-// The answer of an OAuth route, or undefined if the path is not one.
 export async function oauth(request: Request, options: OAuthOptions): Promise<Response | undefined> {
   const url = new URL(request.url);
   const resource = `${url.origin}${options.path}`;
@@ -329,7 +327,6 @@ async function authorize(request: Request, ctx: Context): Promise<Response> {
   if (request.method === "GET") {
     const user = await browserUser(request, ctx);
     if (!user) return consentPage(ctx, grant, { step: "email" });
-    // A second sign-in to the same OIDC client shows no page.
     const isGranted = terms.kind === "id" && (await auth.oauthGranted(user.user.id, client.id));
     if (isGranted) return allowFor(ctx, grant, user.user, user.cookies);
     return consentPage(ctx, grant, { user: user.user, cookies: user.cookies, allowed: mayAllow(ctx, grant, user.user) });
@@ -450,7 +447,6 @@ async function token(request: Request, ctx: Context): Promise<Response> {
 }
 
 async function issue(ctx: Context, user: User, sid: string, counter: number, clientName: string | null): Promise<Response> {
-  // A user who is no longer an admin loses the session.
   if (!ctx.options.canAllow(user)) {
     await ctx.options.authDO().signOut(sid);
     return tokenError("invalid_grant", `${user.email} is not an admin`);

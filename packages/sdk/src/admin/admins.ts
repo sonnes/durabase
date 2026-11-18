@@ -9,9 +9,7 @@ const DEFAULT_ADMINS = "DURABASE_ADMINS";
 
 interface Admin {
   email: string;
-  // The address is in DURABASE_ADMINS.
   listed: boolean;
-  // The user is in the group admin.
   inGroup: boolean;
 }
 

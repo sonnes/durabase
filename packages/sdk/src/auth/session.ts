@@ -54,7 +54,6 @@ export function clearSignInCookie(): string {
   return cookie(SIGNIN_COOKIE, "", 0);
 }
 
-// The nonce of the browser, or undefined if the browser has none.
 export function readNonce(request: Request): string | undefined {
   const nonce = readCookies(request).get(SIGNIN_COOKIE);
   return nonce !== undefined && NONCE.test(nonce) ? nonce : undefined;
@@ -110,7 +109,6 @@ export async function authenticate(request: Request, secret: string | undefined,
   const access = jar.get(ACCESS_COOKIE);
   const refresh = jar.get(REFRESH_COOKIE);
   if (!access && !refresh) return { auth: ANON, cookies: [] };
-  // A request with a cookie that is not from a page goes on as anon.
   if (!fromPage(request)) return { auth: ANON, cookies: [] };
 
   if (access) {

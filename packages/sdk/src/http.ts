@@ -35,7 +35,6 @@ export function methodNotAllowed(allow: string): Response {
   return new Response(null, { status: 405, headers: { allow } });
 }
 
-// Adds the set-cookie headers of a session to a response.
 export function withCookies(res: Response, cookies: string[]): Response {
   for (const c of cookies) res.headers.append("set-cookie", c);
   return res;

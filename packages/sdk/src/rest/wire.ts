@@ -170,7 +170,6 @@ export function writeRange(count: number): string {
   return `*/${count}`;
 }
 
-// The count of a write answer, from its Content-Range.
 export function rangeCount(header: string | null): number {
   const count = Number((header ?? "").split("/")[1] ?? 0);
   return count || 0;
