@@ -41,7 +41,7 @@ export async function serveFiles(
   }
   if (request.method === "GET" || request.method === "HEAD") return download(request, fe, bucket, name, secret, session);
   if (request.method === "PUT") return put(request, fe, bucket, name, session);
-  if (request.method === "DELETE") return removeFile(request, fe, bucket, name, session);
+  if (request.method === "DELETE") return removeFile(fe, bucket, name, session);
   return restError({ code: ErrorCode.InvalidRequest, message: "use GET, PUT or DELETE" }, 405);
 }
 
@@ -124,7 +124,7 @@ async function listFiles(request: Request, fe: FilesEnv, bucket: string, session
   return withCookies(outcome(r), s.cookies);
 }
 
-async function removeFile(request: Request, fe: FilesEnv, bucket: string, name: string, session: () => Promise<Session>): Promise<Response> {
+async function removeFile(fe: FilesEnv, bucket: string, name: string, session: () => Promise<Session>): Promise<Response> {
   const s = await session();
   const r = await remove(fe, s.auth, { bucket, names: [name] });
   return withCookies(outcome(r), s.cookies);

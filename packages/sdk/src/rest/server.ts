@@ -18,11 +18,11 @@ import {
 import { BATCH, batchError, decodeCount, decodeFilter, decodeOrder, decodePrefer, decodeSelect, isReserved, KEYS, RPC, selectRange, writeRange } from "./wire";
 
 // The largest batch, in calls.
-export const MAX_BATCH = 100;
+const MAX_BATCH = 100;
 
-export type RestKind = "select" | "insert" | "update" | "delete" | "fn" | "batch";
+type RestKind = "select" | "insert" | "update" | "delete" | "fn" | "batch";
 
-export interface RestInput {
+interface RestInput {
   method: string;
   // The parts of the path after /db/<name>.
   path: string[];
@@ -32,7 +32,7 @@ export interface RestInput {
   prefer: string | null;
 }
 
-export type RestRequest =
+type RestRequest =
   | { ok: true; kind: RestKind; calls: Call[]; representation?: boolean }
   | { ok: false; status: number; error: RpcError };
 

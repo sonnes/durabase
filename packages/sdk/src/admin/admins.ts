@@ -5,9 +5,9 @@
 import type { Auth } from "../caller";
 
 export const ADMIN_GROUP = "admin";
-export const DEFAULT_ADMINS = "DURABASE_ADMINS";
+const DEFAULT_ADMINS = "DURABASE_ADMINS";
 
-export interface Admin {
+interface Admin {
   email: string;
   // The address is in DURABASE_ADMINS.
   listed: boolean;

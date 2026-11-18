@@ -56,7 +56,7 @@ export interface AdminContext {
   origin: string;
 }
 
-export interface Caller {
+interface Caller {
   actor: string;
   origin: string;
   via?: string;
@@ -82,7 +82,7 @@ export function adminContext(env: unknown, app: AppEnv, options: AdminOptions, c
 
 export type Answer = { result: unknown } | { error: RpcError };
 
-export interface Hints {
+interface Hints {
   readOnly?: boolean;
   destructive?: boolean;
   idempotent?: boolean;

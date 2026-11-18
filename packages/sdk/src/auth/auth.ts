@@ -60,7 +60,7 @@ export function normalEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export interface OAuthGrant {
+interface OAuthGrant {
   client_id: string;
   client_name: string;
   redirect_uri: string;

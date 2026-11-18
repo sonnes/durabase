@@ -94,7 +94,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
     return rpcError(null, { code: ErrorCode.InvalidRequest, message: "the Origin header is not the origin of this server" }, 403);
   }
 
-  const caller = await authorize(request, e, app, `${url.origin}${path}`, options);
+  const caller = await authorize(request, e, app, url.origin, path, options);
   if (caller instanceof Response) return caller;
 
   const read = await readJson(request, MAX_BODY);
@@ -125,11 +125,11 @@ async function authorize(
   request: Request,
   e: Env,
   app: AppEnv,
-  resource: string,
+  origin: string,
+  path: string,
   options: McpOptions,
 ): Promise<{ email: string; client?: string } | Response> {
-  const origin = new URL(resource).origin;
-  const path = new URL(resource).pathname;
+  const resource = `${origin}${path}`;
   const challenge = { "www-authenticate": `Bearer resource_metadata="${resourceMetadataUrl(origin, path)}"` };
   const secret = app.secret;
   if (!secret) return rpcError(null, { code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
@@ -178,7 +178,7 @@ function checkHeaders(request: Request, req: Request_): { error: RpcError } | un
   if (method === null) return mismatch("the Mcp-Method header is missing");
   if (method !== req.method) return mismatch(`Mcp-Method header value '${method}' does not match body value '${req.method}'`);
 
-  const needsName = req.method === "tools/call" || req.method === "resources/read" || req.method === "prompts/get";
+  const needsName = req.method === "tools/call" || req.method === "resources/read";
   if (!needsName) return undefined;
   const raw = request.headers.get("mcp-name");
   if (raw === null) return mismatch("the Mcp-Name header is missing");

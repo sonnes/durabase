@@ -72,7 +72,7 @@ function init(call: RestCall, headers: Record<string, string>): RequestInit {
   return out;
 }
 
-export interface RestRequest {
+interface RestRequest {
   url: string;
   init: RequestInit;
 }

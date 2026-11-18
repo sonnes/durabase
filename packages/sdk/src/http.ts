@@ -41,7 +41,7 @@ export function withCookies(res: Response, cookies: string[]): Response {
   return res;
 }
 
-export type Body = { ok: true; value: unknown } | { ok: false; error: RpcError; status: number };
+type Body = { ok: true; value: unknown } | { ok: false; error: RpcError; status: number };
 
 // Reads the JSON body of a request, up to a size limit. A body that is not
 // JSON gives 400, and a body over the limit gives 413.

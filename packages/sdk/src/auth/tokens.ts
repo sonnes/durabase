@@ -63,7 +63,7 @@ async function verify(secret: string, data: string, signature: string): Promise<
   }
 }
 
-export async function sha256(value: string): Promise<string> {
+async function sha256(value: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 }
 
@@ -113,7 +113,7 @@ export interface AccessClaims {
   client?: string;
 }
 
-export interface AccessOptions {
+interface AccessOptions {
   aud?: string;
   client?: string;
   // The life of the token. The default is ACCESS_SECONDS.
@@ -148,7 +148,7 @@ export async function signAccess(
 }
 
 // client is set only on a token with an audience.
-export interface AccessCaller {
+interface AccessCaller {
   auth: Auth & { role: "authenticated" };
   sid: string;
   client?: string;

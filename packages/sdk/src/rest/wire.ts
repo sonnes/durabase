@@ -45,14 +45,14 @@ const IGNORE_DUPLICATES = "resolution=ignore-duplicates";
 
 const invalid = (message: string) => new DurabaseError(ErrorCode.InvalidParams, message);
 
-export type Order = NonNullable<SelectParams["order"]>;
+type Order = NonNullable<SelectParams["order"]>;
 
 export function isReserved(key: string): boolean {
   return RESERVED.has(key);
 }
 
 // The query value of one filter: eq.paid, in.(a,b), is.null.
-export function encodeFilter(column: string, op: string, value: unknown): string {
+function encodeFilter(column: string, op: string, value: unknown): string {
   if (isReserved(column)) throw new TypeError(`a filter on the column ${column} has no REST form: ${column} is a query key`);
   // eq null is IS NULL in the DO. REST has is.null for it.
   if (op === "eq" && value === null) return "is.null";
@@ -142,7 +142,7 @@ export function decodeCount(key: string, raw: string): number {
   return Number(raw);
 }
 
-export interface Prefer {
+interface Prefer {
   representation: boolean;
   ignoreDuplicates: boolean;
 }

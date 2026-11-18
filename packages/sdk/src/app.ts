@@ -9,7 +9,7 @@ import { MIN_SECRET } from "./auth/tokens";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
 import { BINDINGS } from "./uri";
 
-export interface AppOptions {
+interface AppOptions {
   // The binding of the secret. The default is DURABASE_AUTH_SECRET.
   secret?: string;
   // The realm of the sessions: the name of the Auth DO. The default is "main".

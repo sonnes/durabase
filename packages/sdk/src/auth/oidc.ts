@@ -25,7 +25,7 @@ export const OIDC_METADATA = {
   claims_supported: ["iss", "sub", "aud", "iat", "exp", "nonce", "email", "email_verified"],
 };
 
-export interface SigningKey {
+interface SigningKey {
   kid: string;
   privateKey: CryptoKey;
   // The public JWK, for the JWKS.
@@ -74,7 +74,7 @@ async function importKey(value: string, binding: string): Promise<SigningKey> {
   };
 }
 
-export interface IdTokenClaims {
+interface IdTokenClaims {
   iss: string;
   sub: string;
   aud: string;

@@ -30,7 +30,7 @@ import { randomToken, signAccess, signRefresh, verifyRefresh } from "./tokens";
 
 export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-export interface OAuthOptions {
+interface OAuthOptions {
   // The path of the MCP endpoint, such as /mcp.
   path: string;
   secret: string;
@@ -44,7 +44,7 @@ export interface OAuthOptions {
   oidcKey?: OidcKey;
 }
 
-export interface OidcKey {
+interface OidcKey {
   binding: string;
   value: string;
 }

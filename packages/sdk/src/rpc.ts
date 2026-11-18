@@ -107,7 +107,7 @@ function handleBatch(ctx: Context, body: unknown[]): RpcResponse | RpcResponse[]
   let outcomes: ({ result: unknown } | { error: RpcError })[];
   const invalid = envs.findIndex((e) => !e.ok);
   if (invalid >= 0) {
-    outcomes = envs.map((e, i) => (!e.ok ? { error: e.error } : { error: rolledBack(invalid) }));
+    outcomes = envs.map((e) => (!e.ok ? { error: e.error } : { error: rolledBack(invalid) }));
   } else if (ctx.migrationError) {
     outcomes = envs.map(() => ({ error: toRpcError(ctx.migrationError, ctx.auth) }));
   } else {

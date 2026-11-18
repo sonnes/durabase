@@ -43,7 +43,7 @@ export type Exchanged =
   | { ok: false; reason: string };
 
 // An OAuth code works one time, for this time.
-export const OAUTH_CODE_MS = 60_000;
+const OAUTH_CODE_MS = 60_000;
 
 function toUser(row: { id: string; email: string; groups: string }): User {
   return { id: row.id, email: row.email, groups: JSON.parse(row.groups) as string[] };
