@@ -33,7 +33,7 @@ export async function limitRequest(request: Request, limiter: Limiter | undefine
   const { success } = await limiter.limit({ key: `${ip} ${key ?? new URL(request.url).pathname}` });
   if (success) return undefined;
   return Response.json(
-    { jsonrpc: "2.0", id: null, error: { code: ErrorCode.RateLimited, message: `too many requests. Try again in ${RETRY_SECONDS} seconds.` } },
+    { code: ErrorCode.RateLimited, message: `too many requests. Try again in ${RETRY_SECONDS} seconds.` },
     { status: 429, headers: { "retry-after": String(RETRY_SECONDS) } },
   );
 }

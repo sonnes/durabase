@@ -77,6 +77,25 @@ func (s *Snapshot) TableNames() []string {
 	return names
 }
 
+// reservedTables are the table names that the REST routes of the SDK use:
+// /db/<name>/rpc/<fn> and /db/<name>/batch.
+var reservedTables = []string{"rpc", "batch"}
+
+// CheckNames returns an error if a table of the snapshot has a reserved
+// name.
+func CheckNames(snap *Snapshot) error {
+	for _, name := range snap.TableNames() {
+		isReserved := slices.Contains(reservedTables, strings.ToLower(name))
+		if isReserved {
+			return fmt.Errorf(
+				"the table name %q is reserved: the REST routes use /db/<name>/rpc and /db/<name>/batch",
+				name,
+			)
+		}
+	}
+	return nil
+}
+
 // internal tells if a table belongs to SQLite, Cloudflare or durabase.
 func internal(name string) bool {
 	n := strings.ToLower(name)

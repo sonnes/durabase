@@ -1,9 +1,14 @@
-// Serves the durabase routes of a Worker. Each URI has one route:
+// Serves the durabase routes of a Worker. Each route is REST:
 //
-//   POST /db/<name>               the Database DO, as JSON-RPC 2.0
-//   POST /auth/<realm>            sign-in, sign-out and the current user
+//   /db/<name>/<table>, /db/<name>/rpc/<fn>, /db/<name>/batch   the Database DO (rest.ts)
+//   POST /auth/<realm>/otp        sends the sign-in email
+//   POST /auth/<realm>/verify     signs in with the code of the email
+//   GET  /auth/<realm>/user       the current user, or null
+//   POST /auth/<realm>/logout     signs out
 //   GET  /auth/<realm>/callback   the link of the sign-in email
-//   /files/<bucket>/<name>        downloads and uploads (files/serve.ts)
+//   /files/<bucket>[/<name>]      list, download, upload and remove (files/serve.ts)
+//
+// An error has an HTTP status and the body { code, message, data? }.
 //
 //   const answer = await serve(request, env);
 //   if (answer) return answer;
@@ -22,13 +27,10 @@ import type { DatabaseRpc } from "./database";
 import type { FilesBindings } from "./files/ops";
 import { serveFiles } from "./files/serve";
 import { DEFAULT_LIMIT, limitRequest, type Limiter } from "./limit";
-import { ErrorCode, type Id, type RpcError, type RpcResponse } from "./protocol";
+import { ErrorCode, type RpcError } from "./protocol";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
 import { parseRest, restError, restResponse } from "./rest";
 import { BINDINGS, parseRoute, type Address } from "./uri";
-
-// The largest batch of /db, in calls.
-const MAX_BATCH = 100;
 
 export interface ServeOptions {
   // The names of the bindings. The defaults are DB, MAILBOX, AUTH, FILES,
@@ -39,7 +41,7 @@ export interface ServeOptions {
     // The Rate Limiting binding. With no such binding, serve() limits nothing.
     limit?: string;
   } & FilesBindings;
-  // The largest JSON-RPC body, in bytes. The default is 1,000,000. An upload
+  // The largest JSON body, in bytes. The default is 1,000,000. An upload
   // has the limit of its bucket.
   maxBody?: number;
   // The realm of the sessions: the name of the Auth DO. The default is "main".
@@ -84,28 +86,13 @@ export async function serve(request: Request, env: unknown, options: ServeOption
     case "auth":
       return serveAuth(request, route, realm, secret, authDO, maxBody);
     case "files":
-      return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO), maxBody);
+      return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO));
     case "db": {
-      if (route.path.length > 0) {
-        return serveRest(request, e, route, options, maxBody, () => authenticate(request, secret, authDO));
+      if (route.path.length === 0) {
+        const message = "use a REST route, such as GET /db/<name>/<table> or POST /db/<name>/rpc/<function>";
+        return restError({ code: ErrorCode.MethodNotFound, message }, 404);
       }
-      if (request.method !== "POST") return rpcError(null, ErrorCode.InvalidRequest, "use POST with a JSON-RPC 2.0 body", 405);
-      const body = await readJson(request, maxBody);
-      if (!body.ok) return rpcError(null, body.error.code, body.error.message, body.status);
-      if (Array.isArray(body.value) && body.value.length > MAX_BATCH) {
-        return rpcError(null, ErrorCode.InvalidRequest, `a batch has ${MAX_BATCH} calls at most`);
-      }
-      const session = await authenticate(request, secret, authDO);
-      const name = options.bindings?.db ?? BINDINGS.db;
-      const ns = binding<DurableObjectNamespace>(e, name);
-      const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
-      const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
-      const result = await stub.rpcAs(body.value, session.auth);
-      if (result === undefined) return withCookies(new Response(null, { status: 204 }), session.cookies);
-      // A database that nobody created answers each call with NotFound.
-      const first = Array.isArray(result) ? result[0] : result;
-      const missing = first !== undefined && "error" in first && first.error.code === ErrorCode.NotFound;
-      return withCookies(Response.json(result, { status: missing ? 404 : 200 }), session.cookies);
+      return serveRest(request, e, route, options, maxBody, () => authenticate(request, secret, authDO));
     }
   }
 }
@@ -152,31 +139,32 @@ async function serveAuth(
   authDO: () => DurableObjectStub<AuthDO>,
   maxBody: number,
 ): Promise<Response | undefined> {
-  if (route.authority !== realm) return rpcError(null, ErrorCode.InvalidRequest, `unknown realm: ${route.authority}`, 404);
-  if (!secret) return rpcError(null, ErrorCode.InternalError, `the Worker needs the secret ${DEFAULT_SECRET}`, 500);
+  if (route.authority !== realm) return restError({ code: ErrorCode.InvalidRequest, message: `unknown realm: ${route.authority}` }, 404);
+  if (!secret) return restError({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${DEFAULT_SECRET}` }, 500);
 
   if (route.path.length === 1 && route.path[0] === "callback" && request.method === "GET") {
     return callback(request, secret, authDO);
   }
-  if (route.path.length > 0) return undefined;
-  if (request.method !== "POST") return rpcError(null, ErrorCode.InvalidRequest, "use POST with a JSON-RPC 2.0 body", 405);
-  if (!sameOrigin(request)) return rpcError(null, ErrorCode.Forbidden, "the request must come from a page of this site", 403);
+  const action = route.path.length === 1 ? AUTH_ROUTES[route.path[0]] : undefined;
+  if (!action) return restError({ code: ErrorCode.MethodNotFound, message: `no route ${new URL(request.url).pathname}. Use otp, verify, user or logout.` }, 404);
+  if (request.method !== action.method) return restError({ code: ErrorCode.InvalidRequest, message: `use ${action.method} for /auth/${realm}/${route.path[0]}` }, 405);
+  if (!sameOrigin(request)) return restError({ code: ErrorCode.Forbidden, message: "the request must come from a page of this site" }, 403);
 
-  const read = await readJson(request, maxBody);
-  if (!read.ok && read.status === 413) return rpcError(null, read.error.code, read.error.message, read.status);
-  const body = (read.ok ? read.value : undefined) as { id?: Id; method?: string; params?: Record<string, unknown> } | undefined;
-  if (body === undefined || typeof body !== "object" || Array.isArray(body) || body === null) {
-    return rpcError(null, ErrorCode.ParseError, "the body is not one JSON-RPC 2.0 request");
+  let params: Record<string, unknown> = {};
+  if (action.method === "POST" && request.body !== null && request.headers.get("content-length") !== "0") {
+    const read = await readJson(request, maxBody);
+    if (!read.ok) return restError(read.error, read.status === 413 ? 413 : 400);
+    const isObject = typeof read.value === "object" && read.value !== null && !Array.isArray(read.value);
+    if (!isObject) return restError({ code: ErrorCode.InvalidParams, message: "the body must be one JSON object" }, 400);
+    params = read.value as Record<string, unknown>;
   }
   const auth = authDO();
-  const id = body.id ?? null;
-  const params = body.params ?? {};
-  const answer = (result: unknown, cookies: string[] = []) => withCookies(Response.json({ jsonrpc: "2.0", id, result: result ?? null }), cookies);
-  const fail = (error: RpcError, cookies: string[] = []) => withCookies(Response.json({ jsonrpc: "2.0", id, error }), cookies);
+  const answer = (result: unknown, cookies: string[] = []) => withCookies(result === undefined ? new Response(null, { status: 204 }) : Response.json(result), cookies);
+  const fail = (error: RpcError, cookies: string[] = []) => withCookies(restError(error), cookies);
 
-  switch (body.method) {
-    case "signInWithOtp": {
-      if (typeof params.email !== "string") return fail({ code: ErrorCode.InvalidParams, message: "signInWithOtp needs an email" });
+  switch (route.path[0]) {
+    case "otp": {
+      if (typeof params.email !== "string") return fail({ code: ErrorCode.InvalidParams, message: "otp needs an email" });
       const origin = new URL(request.url).origin;
       const isPlainRemote = origin.startsWith("http:") && !isLocalOrigin(origin);
       if (isPlainRemote) {
@@ -189,28 +177,35 @@ async function serveAuth(
       const nonce = readNonce(request) ?? randomToken();
       // Workers RPC types drop the unknown data of an error, so the type comes back here.
       const r = (await auth.signIn(params.email, origin, next, nonce)) as { error?: RpcError };
-      return r.error ? fail(signInError(r.error)) : answer(null, [signInCookie(nonce)]);
+      return r.error ? fail(signInError(r.error)) : answer(undefined, [signInCookie(nonce)]);
     }
-    case "verifyOtp": {
+    case "verify": {
       if (typeof params.email !== "string" || typeof params.code !== "string") {
-        return fail({ code: ErrorCode.InvalidParams, message: "verifyOtp needs an email and a code" });
+        return fail({ code: ErrorCode.InvalidParams, message: "verify needs an email and a code" });
       }
       const r = await auth.verifyCode(params.email, params.code);
       if (!r.ok) return fail({ code: ErrorCode.Forbidden, message: VERIFY_ERRORS[r.reason], data: { reason: r.reason } });
       return answer({ user: r.user }, await sessionCookies(secret, r.user, r.sid, r.counter));
     }
-    case "getUser": {
+    case "user": {
       const session = await authenticate(request, secret, () => auth);
       return answer(userOf(session), session.cookies);
     }
-    case "signOut": {
+    default: {
       const session = await authenticate(request, secret, () => auth);
       if (session.sid) await auth.signOut(session.sid);
-      return answer(null, clearCookies());
+      return answer(undefined, clearCookies());
     }
   }
-  return fail({ code: ErrorCode.MethodNotFound, message: `unknown method: ${body.method}` });
 }
+
+// The REST routes of /auth/<realm>. GET /auth/<realm>/callback comes first.
+const AUTH_ROUTES: Record<string, { method: "GET" | "POST" }> = {
+  otp: { method: "POST" },
+  verify: { method: "POST" },
+  user: { method: "GET" },
+  logout: { method: "POST" },
+};
 
 const VERIFY_ERRORS = {
   invalid: "the code or the link is not valid",
@@ -281,9 +276,6 @@ function withCookies(res: Response, cookies: string[]): Response {
   return res;
 }
 
-function rpcError(id: Id, code: number, message: string, status = 200): Response {
-  return Response.json({ jsonrpc: "2.0", id, error: { code, message } } satisfies RpcResponse, { status });
-}
 
 function binding<T>(env: Env, name: string): T {
   const value = env[name];

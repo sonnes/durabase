@@ -4,14 +4,14 @@
 //   GET  /files/<bucket>/<name>?v=…&exp=…&sig=…         a signed link: no DO call
 //   GET  /files/<bucket>/<name>                         the current version, with the select rule
 //   PUT  /files/<bucket>/<name>                         an upload. The header x-upsert: true overwrites.
+//   DELETE /files/<bucket>/<name>                       removes the file
+//   GET  /files/<bucket>?prefix=&limit=&offset=         the files of the select rule
 //
-// Each JSON answer is JSON-RPC 2.0, as on /db and /auth.
-//   POST /files/<bucket>                                list and remove, as JSON-RPC 2.0
+// An error has an HTTP status and the body { code, message, data? }.
 
 import type { Session } from "../auth/session";
 import { verifyFile } from "../auth/tokens";
-import { readJson } from "../body";
-import { callerError, ErrorCode, type Id, type RpcError } from "../protocol";
+import { callerError, ErrorCode, type RpcError } from "../protocol";
 import type { Address } from "../uri";
 import { filesEnv, head, isPublic, list, r2Key, remove, upload, type FilesBindings, type FilesEnv } from "./ops";
 
@@ -29,19 +29,19 @@ export async function serveFiles(
   bindings: FilesBindings,
   secret: string | undefined,
   session: () => Promise<Session>,
-  maxBody: number,
 ): Promise<Response> {
   const fe = filesEnv(env, bindings);
   const bucket = route.authority;
   const name = route.path.join("/");
 
   if (name === "") {
-    if (request.method !== "POST") return json({ jsonrpc: "2.0", id: null, error: { code: ErrorCode.InvalidRequest, message: "use POST with a JSON-RPC 2.0 body" } }, 405);
-    return rpc(request, fe, bucket, session, maxBody);
+    if (request.method !== "GET") return fail({ code: ErrorCode.InvalidRequest, message: `use GET /files/${bucket} to list the files` }, 405);
+    return listFiles(request, fe, bucket, session);
   }
   if (request.method === "GET" || request.method === "HEAD") return download(request, fe, bucket, name, secret, session);
   if (request.method === "PUT") return put(request, fe, bucket, name, session);
-  return new Response(null, { status: 405 });
+  if (request.method === "DELETE") return removeFile(request, fe, bucket, name, session);
+  return fail({ code: ErrorCode.InvalidRequest, message: "use GET, PUT or DELETE" }, 405);
 }
 
 async function download(
@@ -93,7 +93,7 @@ function respond(request: Request, object: R2ObjectBody | null, cache: string): 
 async function put(request: Request, fe: FilesEnv, bucket: string, name: string, session: () => Promise<Session>): Promise<Response> {
   const size = Number(request.headers.get("content-length"));
   if (!request.body || !Number.isSafeInteger(size) || size < 0) {
-    return json({ jsonrpc: "2.0", id: null, error: { code: ErrorCode.InvalidParams, message: "an upload needs a body with a Content-Length" } }, 411);
+    return fail({ code: ErrorCode.InvalidParams, message: "an upload needs a body with a Content-Length" }, 411);
   }
   const s = await session();
   const r = await upload(fe, s.auth, {
@@ -104,36 +104,37 @@ async function put(request: Request, fe: FilesEnv, bucket: string, name: string,
     type: request.headers.get("content-type")?.split(";")[0].trim() || "application/octet-stream",
     upsert: request.headers.get("x-upsert") === "true",
   });
-  const res = r.ok ? json({ jsonrpc: "2.0", id: null, result: r.value }) : json({ jsonrpc: "2.0", id: null, error: callerError(r.error) }, status(r.error));
-  return withCookies(res, s.cookies);
+  return withCookies(outcome(r), s.cookies);
 }
 
-async function rpc(request: Request, fe: FilesEnv, bucket: string, session: () => Promise<Session>, maxBody: number): Promise<Response> {
-  const read = await readJson(request, maxBody);
-  if (!read.ok) return json({ jsonrpc: "2.0", id: null, error: read.error }, read.status);
-  const body = read.value as { id?: Id; method?: string; params?: Record<string, unknown> } | null;
-  const id = body?.id ?? null;
-  const params = body?.params ?? {};
-  const s = await session();
-  const answer = (r: { ok: true; value: unknown } | { ok: false; error: RpcError }) =>
-    withCookies(json(r.ok ? { jsonrpc: "2.0", id, result: r.value } : { jsonrpc: "2.0", id, error: callerError(r.error) }), s.cookies);
-
-  switch (body?.method) {
-    case "list":
-      return answer(
-        await list(fe, s.auth, {
-          bucket,
-          prefix: typeof params.prefix === "string" ? params.prefix : undefined,
-          limit: typeof params.limit === "number" ? params.limit : undefined,
-          offset: typeof params.offset === "number" ? params.offset : undefined,
-        }),
-      );
-    case "remove": {
-      const names = Array.isArray(params.names) ? params.names.filter((n): n is string => typeof n === "string") : [];
-      return answer(await remove(fe, s.auth, { bucket, names }));
-    }
+async function listFiles(request: Request, fe: FilesEnv, bucket: string, session: () => Promise<Session>): Promise<Response> {
+  const query = new URL(request.url).searchParams;
+  const numbers: { limit?: number; offset?: number } = {};
+  for (const key of ["limit", "offset"] as const) {
+    const raw = query.get(key);
+    if (raw === null) continue;
+    // list() keeps each number in its range, as for the service role.
+    const n = Number(raw);
+    if (raw === "" || !Number.isFinite(n)) return fail({ code: ErrorCode.InvalidParams, message: `${key} needs a number` }, 400);
+    numbers[key] = n;
   }
-  return answer({ ok: false, error: { code: ErrorCode.MethodNotFound, message: `unknown method: ${body?.method}` } });
+  const s = await session();
+  const r = await list(fe, s.auth, { bucket, prefix: query.get("prefix") ?? undefined, ...numbers });
+  return withCookies(outcome(r), s.cookies);
+}
+
+async function removeFile(request: Request, fe: FilesEnv, bucket: string, name: string, session: () => Promise<Session>): Promise<Response> {
+  const s = await session();
+  const r = await remove(fe, s.auth, { bucket, names: [name] });
+  return withCookies(outcome(r), s.cookies);
+}
+
+function outcome(r: { ok: true; value: unknown } | { ok: false; error: RpcError }): Response {
+  return r.ok ? json(r.value) : fail(callerError(r.error), status(r.error));
+}
+
+function fail(error: RpcError, statusCode = status(error)): Response {
+  return json(error, statusCode);
 }
 
 function status(error: RpcError): number {

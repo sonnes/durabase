@@ -27,13 +27,10 @@ describe("a database that nobody created", () => {
   });
 
   it("gets a 404 over HTTP", async () => {
-    const res = await SELF.fetch(`https://shop.example/db/${crypto.randomUUID()}`, {
-      method: "POST",
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "select", params: { from: "orders", columns: ["id"] } }),
-    });
+    const res = await SELF.fetch(`https://shop.example/db/${crypto.randomUUID()}/orders?select=id`);
     expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: { code: number } };
-    expect(body.error.code).toBe(ErrorCode.NotFound);
+    const body = (await res.json()) as { code: number };
+    expect(body.code).toBe(ErrorCode.NotFound);
   });
 });
 

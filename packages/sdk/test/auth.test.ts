@@ -15,13 +15,20 @@ function freshEmail(): string {
   return `${crypto.randomUUID().slice(0, 8)}@example.com`;
 }
 
-async function authCall(method: string, params: object = {}, headers: Record<string, string> = {}) {
-  const res = await SELF.fetch(`${ORIGIN}/auth/main`, {
-    method: "POST",
+const AUTH_ROUTES = { otp: "POST", verify: "POST", user: "GET", logout: "POST" } as const;
+
+// A call of a REST route of /auth/main. A 2xx answer is the result, and
+// each other answer is the error.
+async function authCall(route: keyof typeof AUTH_ROUTES, params: object = {}, headers: Record<string, string> = {}) {
+  const method = AUTH_ROUTES[route];
+  const res = await SELF.fetch(`${ORIGIN}/auth/main/${route}`, {
+    method,
     headers: { origin: ORIGIN, "content-type": "application/json", ...headers },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: method === "POST" ? JSON.stringify(params) : undefined,
   });
-  return { res, body: (await res.json()) as { result?: any; error?: { code: number; message: string; data?: any } } };
+  const json = res.status === 204 ? null : await res.json();
+  const body = (res.ok ? { result: json } : { error: json }) as { result?: any; error?: { code: number; message: string; data?: any } };
+  return { res, body };
 }
 
 // The link and the code of the last sign-in email to this address.
@@ -50,32 +57,31 @@ function cookieHeader(res: Response): string {
 }
 
 async function signIn(email: string): Promise<string> {
-  await authCall("signInWithOtp", { email });
+  await authCall("otp", { email });
   const { code } = await lastEmail(email);
-  const { res } = await authCall("verifyOtp", { email, code });
+  const { res } = await authCall("verify", { email, code });
   return cookieHeader(res);
 }
 
 async function whoami(cookie: string, origin = ORIGIN) {
-  const res = await SELF.fetch(`${ORIGIN}/db/session`, {
+  const res = await SELF.fetch(`${ORIGIN}/db/session/rpc/whoami`, {
     method: "POST",
     headers: { cookie, origin },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fn.whoami" }),
   });
-  return { res, auth: ((await res.json()) as { result: unknown }).result };
+  return { res, auth: (await res.json()) as unknown };
 }
 
 describe("sign-in with a code", () => {
   it("sends one email with a link and a code, and signs in with the code", async () => {
     const email = freshEmail();
-    const start = await authCall("signInWithOtp", { email: email.toUpperCase() });
-    expect(start.body).toEqual({ jsonrpc: "2.0", id: 1, result: null });
+    const start = await authCall("otp", { email: email.toUpperCase() });
+    expect(start.res.status).toBe(204);
 
     const { link, code } = await lastEmail(email);
     expect(link).toMatch(/^https:\/\/shop\.example\/auth\/main\/callback\?token=[\w-]{43}$/);
     expect(code).toMatch(/^\d{6}$/);
 
-    const { res, body } = await authCall("verifyOtp", { email, code });
+    const { res, body } = await authCall("verify", { email, code });
     expect(body.result.user).toMatchObject({ email, groups: [] });
     const cookies = res.headers.getSetCookie();
     expect(cookies).toHaveLength(2);
@@ -87,55 +93,55 @@ describe("sign-in with a code", () => {
 
   it("refuses a wrong code, and stops the code after 5 wrong tries", async () => {
     const email = freshEmail();
-    await authCall("signInWithOtp", { email });
+    await authCall("otp", { email });
     const { code } = await lastEmail(email);
     const wrong = code === "000000" ? "111111" : "000000";
     for (let i = 0; i < 5; i++) {
-      const { body } = await authCall("verifyOtp", { email, code: wrong });
+      const { body } = await authCall("verify", { email, code: wrong });
       expect(body.error).toMatchObject({ code: -32005, data: { reason: "invalid" } });
     }
-    const { body } = await authCall("verifyOtp", { email, code });
+    const { body } = await authCall("verify", { email, code });
     expect(body.error).toMatchObject({ code: -32005, data: { reason: "tries" } });
   });
 
   it("uses a code one time only", async () => {
     const email = freshEmail();
-    await authCall("signInWithOtp", { email });
+    await authCall("otp", { email });
     const { code } = await lastEmail(email);
-    await authCall("verifyOtp", { email, code });
-    const again = await authCall("verifyOtp", { email, code });
+    await authCall("verify", { email, code });
+    const again = await authCall("verify", { email, code });
     expect(again.body.error).toMatchObject({ data: { reason: "expired" } });
   });
 
   it("sends 5 emails for one address in one hour, then refuses", async () => {
     const email = freshEmail();
-    for (let i = 0; i < 5; i++) expect((await authCall("signInWithOtp", { email })).body.error).toBeUndefined();
-    const sixth = await authCall("signInWithOtp", { email });
+    for (let i = 0; i < 5; i++) expect((await authCall("otp", { email })).body.error).toBeUndefined();
+    const sixth = await authCall("otp", { email });
     expect(sixth.body.error).toMatchObject({ code: -32005, data: { reason: "rate-limit" } });
   });
 
   it("still accepts a sent code after the address has its 5 emails", async () => {
     const email = freshEmail();
-    for (let i = 0; i < 5; i++) await authCall("signInWithOtp", { email });
+    for (let i = 0; i < 5; i++) await authCall("otp", { email });
     const { code } = await lastEmail(email);
-    expect((await authCall("signInWithOtp", { email })).body.error).toMatchObject({ data: { reason: "rate-limit" } });
-    expect((await authCall("verifyOtp", { email, code })).body.result.user).toMatchObject({ email });
+    expect((await authCall("otp", { email })).body.error).toMatchObject({ data: { reason: "rate-limit" } });
+    expect((await authCall("verify", { email, code })).body.result.user).toMatchObject({ email });
   });
 
   it("locks the codes of an address after 20 wrong codes in one day", async () => {
     const email = freshEmail();
     for (let round = 0; round < 4; round++) {
-      await authCall("signInWithOtp", { email });
+      await authCall("otp", { email });
       const { code } = await lastEmail(email);
       const wrong = code === "000000" ? "111111" : "000000";
       for (let i = 0; i < 5; i++) {
-        const { body } = await authCall("verifyOtp", { email, code: wrong });
+        const { body } = await authCall("verify", { email, code: wrong });
         expect(body.error).toMatchObject({ data: { reason: "invalid" } });
       }
     }
-    const start = await authCall("signInWithOtp", { email });
+    const start = await authCall("otp", { email });
     const { link, code } = await lastEmail(email);
-    const { body } = await authCall("verifyOtp", { email, code });
+    const { body } = await authCall("verify", { email, code });
     expect(body.error).toMatchObject({ code: -32005, data: { reason: "locked" } });
 
     // The link of the email still signs in.
@@ -145,7 +151,7 @@ describe("sign-in with a code", () => {
   });
 
   it("refuses a sign-in from a page of another site", async () => {
-    const { res } = await authCall("signInWithOtp", { email: freshEmail() }, { origin: "https://evil.example" });
+    const { res } = await authCall("otp", { email: freshEmail() }, { origin: "https://evil.example" });
     expect(res.status).toBe(403);
   });
 });
@@ -153,7 +159,7 @@ describe("sign-in with a code", () => {
 describe("sign-in with the link", () => {
   it("sets the cookies and goes to the next path", async () => {
     const email = freshEmail();
-    const start = await authCall("signInWithOtp", { email, next: "/orders" });
+    const start = await authCall("otp", { email, next: "/orders" });
     const browser = { cookie: cookieHeader(start.res) };
     const { link } = await lastEmail(email);
     const url = new URL(link);
@@ -170,14 +176,14 @@ describe("sign-in with the link", () => {
 
   it("leaves a next path of another site out of the link", async () => {
     const email = freshEmail();
-    await authCall("signInWithOtp", { email, next: "//evil.example" });
+    await authCall("otp", { email, next: "//evil.example" });
     const { link } = await lastEmail(email);
     expect(new URL(link).searchParams.has("next")).toBe(false);
   });
 
   it("leaves a next path with a control character out of the link", async () => {
     const email = freshEmail();
-    await authCall("signInWithOtp", { email, next: "/\t/evil.example" });
+    await authCall("otp", { email, next: "/\t/evil.example" });
     const { link } = await lastEmail(email);
     expect(new URL(link).searchParams.has("next")).toBe(false);
   });
@@ -196,7 +202,7 @@ describe("sign-in with the link", () => {
 
   it("signs in only the browser that asked for the link", async () => {
     const email = freshEmail();
-    const start = await authCall("signInWithOtp", { email });
+    const start = await authCall("otp", { email });
     const signIn = start.res.headers.getSetCookie();
     expect(signIn).toHaveLength(1);
     expect(signIn[0]).toMatch(/^__Host-durabase-signin=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/);
@@ -209,7 +215,7 @@ describe("sign-in with the link", () => {
     const none = await open();
     expect(none.headers.get("location")).toBe("/?auth_error=browser");
     expect(none.headers.getSetCookie()).toEqual([]);
-    const other = await authCall("signInWithOtp", { email: freshEmail() });
+    const other = await authCall("otp", { email: freshEmail() });
     const wrong = await open(cookieHeader(other.res));
     expect(wrong.headers.get("location")).toBe("/?auth_error=invalid");
     expect(wrong.headers.getSetCookie()).toEqual([]);
@@ -221,10 +227,10 @@ describe("sign-in with the link", () => {
 
   it("keeps the cookie of the browser for a second email", async () => {
     const email = freshEmail();
-    const first = await authCall("signInWithOtp", { email });
+    const first = await authCall("otp", { email });
     const cookie = cookieHeader(first.res);
     const { link } = await lastEmail(email);
-    const second = await authCall("signInWithOtp", { email }, { cookie });
+    const second = await authCall("otp", { email }, { cookie });
     expect(cookieHeader(second.res)).toBe(cookie);
     const url = new URL(link);
     const res = await SELF.fetch(`${ORIGIN}${url.pathname}${url.search}`, { redirect: "manual", headers: { cookie } });
@@ -241,12 +247,11 @@ describe("the session", () => {
 
   it("accepts the access token in a Bearer header", async () => {
     const token = await signAccess(SECRET, { id: "u1", email: "a@example.com", groups: ["staff"] }, "s1");
-    const res = await SELF.fetch(`${ORIGIN}/db/session`, {
+    const res = await SELF.fetch(`${ORIGIN}/db/session/rpc/whoami`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fn.whoami" }),
     });
-    expect(((await res.json()) as { result: unknown }).result).toEqual({ role: "authenticated", sub: "u1", email: "a@example.com", groups: ["staff"] });
+    expect(await res.json()).toEqual({ role: "authenticated", sub: "u1", email: "a@example.com", groups: ["staff"] });
   });
 
   it("refreshes an expired access token with the refresh token", async () => {
@@ -295,9 +300,9 @@ describe("the session", () => {
     expect(claims.exp - claims.iat).toBe(300);
 
     const email = freshEmail();
-    await authCall("signInWithOtp", { email });
+    await authCall("otp", { email });
     const { code } = await lastEmail(email);
-    const { res } = await authCall("verifyOtp", { email, code });
+    const { res } = await authCall("verify", { email, code });
     expect(res.headers.getSetCookie().find((c) => c.startsWith("__Host-durabase-access="))).toMatch(/Max-Age=300$/);
   });
 
@@ -331,10 +336,10 @@ describe("the session", () => {
   it("gets the user, and signs out", async () => {
     const email = freshEmail();
     const cookie = await signIn(email);
-    const user = await authCall("getUser", {}, { cookie });
+    const user = await authCall("user", {}, { cookie });
     expect(user.body.result).toMatchObject({ email, role: "authenticated" });
 
-    const out = await authCall("signOut", {}, { cookie });
+    const out = await authCall("logout", {}, { cookie });
     expect(out.res.headers.getSetCookie().every((c) => c.includes("Max-Age=0"))).toBe(true);
     const refreshOnly = cookie.split("; ").filter((c) => c.startsWith("__Host-durabase-refresh="))[0];
     expect((await whoami(refreshOnly)).auth).toEqual({ role: "anon" });
@@ -354,7 +359,7 @@ describe("the session", () => {
 describe("the Auth DO", () => {
   it("keeps only hashes of the link and the code", async () => {
     const email = freshEmail();
-    await authCall("signInWithOtp", { email });
+    await authCall("otp", { email });
     const { link, code } = await lastEmail(email);
     const token = new URL(link).searchParams.get("token")!;
     const rows = await runInDurableObject(env.AUTH.get(env.AUTH.idFromName("main")), (_i, state) =>
@@ -407,12 +412,13 @@ describe("the client", () => {
 
 describe("sign-in on a local site", () => {
   async function signInAt(origin: string, email: string) {
-    const res = await SELF.fetch(`${origin}/auth/main`, {
+    const res = await SELF.fetch(`${origin}/auth/main/otp`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "signInWithOtp", params: { email } }),
+      body: JSON.stringify({ email }),
     });
-    return (await res.json()) as { error?: { code: number; message: string } };
+    if (res.ok) return {};
+    return { error: (await res.json()) as { code: number; message: string } };
   }
 
   it("logs the code on localhost", async () => {

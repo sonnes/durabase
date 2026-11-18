@@ -89,3 +89,36 @@ func TestExecRollsBack(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, snap.Tables)
 }
+
+func TestCheckNames(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		err    string
+	}{
+		{
+			name:   "plain tables",
+			script: shopSQL,
+		},
+		{
+			name:   "a table named rpc",
+			script: "create table rpc (id text primary key);",
+			err:    `the table name "rpc" is reserved: the REST routes use /db/<name>/rpc and /db/<name>/batch`,
+		},
+		{
+			name:   "a table named Batch",
+			script: "create table Batch (id text primary key);",
+			err:    `the table name "Batch" is reserved: the REST routes use /db/<name>/rpc and /db/<name>/batch`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckNames(load(t, tt.script))
+			if tt.err == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tt.err)
+		})
+	}
+}

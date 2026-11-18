@@ -9,7 +9,7 @@
 // service role and skips the policies. A client over HTTP sends REST requests
 // (rest-client.ts) with the session cookie, and the policies apply.
 
-import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, type RpcBody, type RpcResponse } from "./protocol";
+import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, type RpcBody, type RpcError, type RpcResponse } from "./protocol";
 import { restTransport, type Transport } from "./rest-client";
 import { Query, type ClientTable } from "./query";
 import type { AnyDatabase, DatabaseShape, Result, TableName } from "./types";
@@ -238,7 +238,7 @@ export interface AuthUser {
 }
 
 
-// db.auth: the calls of POST /auth/<realm>. The Worker keeps the session in
+// db.auth: the REST routes of /auth/<realm>. The Worker keeps the session in
 // HttpOnly cookies, so script on the page never sees a token.
 export class AuthClient {
   constructor(
@@ -249,36 +249,43 @@ export class AuthClient {
   // Sends one email with a link and a 6-digit code. The link goes to next, a
   // path on this site. The default is "/".
   signInWithOtp(args: { email: string; next?: string }): Promise<Result<null>> {
-    return this.call("signInWithOtp", args);
+    return this.call("POST", "otp", args);
   }
 
   // Signs in with the code from the email.
   async verifyOtp(args: { email: string; code: string }): Promise<Result<AuthUser>> {
-    const r = await this.call<{ user: Omit<AuthUser, "role"> }>("verifyOtp", args);
+    const r = await this.call<{ user: Omit<AuthUser, "role"> }>("POST", "verify", args);
     if (r.error || !r.data) return failed(r.error ?? { code: ErrorCode.InternalError, message: "no user" });
     return { data: { ...r.data.user, role: "authenticated" }, error: null, count: null };
   }
 
   // The signed-in user, or null.
   getUser(): Promise<Result<AuthUser | null>> {
-    return this.call("getUser", {});
+    return this.call("GET", "user");
   }
 
   signOut(): Promise<Result<null>> {
-    return this.call("signOut", {});
+    return this.call("POST", "logout");
   }
 
-  private async call<T>(method: string, params: object): Promise<Result<T>> {
+  private async call<T>(method: "GET" | "POST", route: string, params?: object): Promise<Result<T>> {
     if (!this.http) {
       return failed({ code: ErrorCode.InvalidRequest, message: "db.auth needs a client over HTTP, such as createClient(\"db://shop\")" });
     }
-    const res = await this.http.fetch(`${this.http.origin}/auth/${encodeURIComponent(this.realm)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
-    });
-    const r = (await res.json()) as RpcResponse;
-    if ("error" in r) return failed(r.error);
-    return { data: r.result as T, error: null, count: null };
+    const init: RequestInit = { method };
+    if (params) {
+      init.headers = { "content-type": "application/json" };
+      init.body = JSON.stringify(params);
+    }
+    const res = await this.http.fetch(`${this.http.origin}/auth/${encodeURIComponent(this.realm)}/${route}`, init);
+    if (res.status === 204) return { data: null as T, error: null, count: null };
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      return failed({ code: ErrorCode.InternalError, message: `the server answered ${res.status}` });
+    }
+    if (!res.ok) return failed(body as RpcError);
+    return { data: body as T, error: null, count: null };
   }
 }

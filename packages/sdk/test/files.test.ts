@@ -28,16 +28,22 @@ async function put(name: string, body: string, headers: Record<string, string> =
     headers: { "content-type": "text/plain", ...headers },
     body,
   });
-  return { status: res.status, body: (await res.json()) as { result?: any; error?: any } };
+  return { status: res.status, body: await outcome(res) };
 }
 
-async function rpc(bucket: string, method: string, params: object, headers: Record<string, string> = {}) {
-  const res = await SELF.fetch(`${ORIGIN}/files/${bucket}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  return (await res.json()) as { result?: any; error?: any };
+// A 2xx answer is the result, and each other answer is the error.
+async function outcome(res: Response): Promise<{ result?: any; error?: any }> {
+  const json = await res.json();
+  return res.ok ? { result: json } : { error: json };
+}
+
+async function list(bucket: string, query: Record<string, string | number>, headers: Record<string, string> = {}) {
+  const q = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)]));
+  return outcome(await SELF.fetch(`${ORIGIN}/files/${bucket}?${q}`, { headers }));
+}
+
+async function removeFile(bucket: string, name: string, headers: Record<string, string> = {}) {
+  return outcome(await SELF.fetch(`${ORIGIN}/files/${bucket}/${name}`, { method: "DELETE", headers }));
 }
 
 async function r2Keys(prefix: string): Promise<string[]> {
@@ -96,7 +102,8 @@ describe("uploads over HTTP", () => {
     const name = freshName();
     const anon = await put(name, "hi");
     expect(anon.status).toBe(403);
-    expect(anon.body).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32005, message: `no access to insert files://media/${name}` } });
+    expect(anon.status).toBe(403);
+    expect(anon.body).toEqual({ error: { code: -32005, message: `no access to insert files://media/${name}` } });
     expect(await r2Keys(`media/${name}/`)).toEqual([]);
 
     const ok = await put(name, "hi", { authorization: await bearer("asha") });
@@ -125,9 +132,9 @@ describe("uploads over HTTP", () => {
   it("lets only the owner remove a file", async () => {
     const name = freshName();
     await put(name, "x", { authorization: await bearer("asha") });
-    const ravi = await rpc("media", "remove", { names: [name] }, { authorization: await bearer("ravi") });
+    const ravi = await removeFile("media", name, { authorization: await bearer("ravi") });
     expect(ravi.error).toMatchObject({ code: -32005 });
-    const asha = await rpc("media", "remove", { names: [name] }, { authorization: await bearer("asha") });
+    const asha = await removeFile("media", name, { authorization: await bearer("asha") });
     expect(asha.result).toEqual([name]);
   });
 });
@@ -167,8 +174,8 @@ describe("downloads", () => {
   it("lists only the files that the select rule accepts", async () => {
     const name = `atlas/${crypto.randomUUID().slice(0, 8)}.pdf`;
     await printables.upload(name, "%PDF", { contentType: "application/pdf" });
-    expect((await rpc("printables", "list", { prefix: name })).result).toEqual([]);
-    const buyer = await rpc("printables", "list", { prefix: name }, { authorization: await bearer("asha", ["buyer"]) });
+    expect((await list("printables", { prefix: name })).result).toEqual([]);
+    const buyer = await list("printables", { prefix: name }, { authorization: await bearer("asha", ["buyer"]) });
     expect(buyer.result).toHaveLength(1);
   });
 });
@@ -178,10 +185,10 @@ describe("a list over HTTP", () => {
     const dir = `avatars/${crypto.randomUUID().slice(0, 8)}`;
     await media.upload(`${dir}/a.txt`, "a", { contentType: "text/plain" });
     await media.upload(`${dir}/b.txt`, "b", { contentType: "text/plain" });
-    expect((await rpc("media", "list", { prefix: dir })).result).toHaveLength(2);
-    expect((await rpc("media", "list", { prefix: dir, limit: -1 })).result).toHaveLength(1);
-    expect((await rpc("media", "list", { prefix: dir, limit: 0.5 })).result).toHaveLength(1);
-    expect((await rpc("media", "list", { prefix: dir, limit: 1e9, offset: -5 })).result).toHaveLength(2);
+    expect((await list("media", { prefix: dir })).result).toHaveLength(2);
+    expect((await list("media", { prefix: dir, limit: -1 })).result).toHaveLength(1);
+    expect((await list("media", { prefix: dir, limit: 0.5 })).result).toHaveLength(1);
+    expect((await list("media", { prefix: dir, limit: 1e9, offset: -5 })).result).toHaveLength(2);
   });
 });
 

@@ -224,39 +224,35 @@ describe("batches", () => {
   });
 });
 
-describe("the /db/<name> route", () => {
-  const post = (body: unknown, init: RequestInit = {}) =>
-    SELF.fetch("https://test/db/http", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), ...init });
+describe("the /db/<name> routes", () => {
+  const call = (path: string, init: RequestInit = {}) => SELF.fetch(`https://test/db/http${path}`, init);
 
   it("gives anon no rows of a table with no policy", async () => {
     await createClient<Database>("db://http", { env }).from("counters").insert({ name: "secret", value: 1 });
-    const res = await post({ jsonrpc: "2.0", id: 1, method: "select", params: { table: "counters" } });
-    expect(await res.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { rows: [], count: 0 } });
+    const res = await call("/counters");
+    expect(await res.json()).toEqual([]);
   });
 
   it("refuses a write to a table with no policy", async () => {
-    const res = await post({ jsonrpc: "2.0", id: 1, method: "insert", params: { table: "counters", rows: [{ name: "x", value: 1 }] } });
-    expect(await res.json()).toEqual({
-      jsonrpc: "2.0",
-      id: 1,
-      error: { code: -32005, message: "no access to insert db://http/counters" },
-    });
+    const res = await call("/counters", { method: "POST", body: JSON.stringify({ name: "x", value: 1 }) });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ code: -32005, message: "no access to insert db://http/counters" });
   });
 
   it("answers a public function, and hides a private function", async () => {
-    const pub = await post({ jsonrpc: "2.0", id: 1, method: "fn.whoami" });
-    expect(await pub.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { role: "anon" } });
-    const priv = await post({ jsonrpc: "2.0", id: 2, method: "fn.noop" });
-    expect(await priv.json()).toEqual({ jsonrpc: "2.0", id: 2, error: { code: -32601, message: "unknown function: noop" } });
+    const pub = await call("/rpc/whoami", { method: "POST" });
+    expect(await pub.json()).toEqual({ role: "anon" });
+    const priv = await call("/rpc/noop", { method: "POST" });
+    expect(priv.status).toBe(404);
+    expect(await priv.json()).toEqual({ code: -32601, message: "unknown function: noop" });
   });
 
-  it("answers a parse error and a bad request", async () => {
-    const bad = await post("{");
-    expect(await bad.json()).toMatchObject({ error: { code: -32700 } });
-    const wrong = await post({ id: 1, method: "select" });
-    expect(await wrong.json()).toMatchObject({ id: 1, error: { code: -32600 } });
-    const get = await SELF.fetch("https://test/db/http");
-    expect(get.status).toBe(405);
+  it("answers a parse error, and has no JSON-RPC route", async () => {
+    const bad = await call("/orders", { method: "POST", body: "{" });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ code: -32700 });
+    const rpc = await call("", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fn.whoami" }) });
+    expect(rpc.status).toBe(404);
   });
 
   it("answers 404 for a path that is not a durabase route", async () => {

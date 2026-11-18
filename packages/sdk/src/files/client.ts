@@ -12,7 +12,7 @@
 import { DEFAULT_SECRET } from "../names";
 import { SERVICE } from "../caller";
 import type { ClientOptions } from "../client";
-import { ErrorCode, type RpcError, type RpcResponse } from "../protocol";
+import { ErrorCode, type RpcError } from "../protocol";
 import type { Result } from "../types";
 import type { FileRow, Outcome } from "./files";
 import { filePath, filesEnv, list, remove, signedUrl, upload, type FilesEnv, type Uploaded } from "./ops";
@@ -36,10 +36,16 @@ function result<T>(r: Outcome<T>): Result<T> {
   return r.ok ? { data: r.value, error: null, count: null } : failed(r.error);
 }
 
-// /files answers JSON-RPC 2.0, as /db and /auth do.
+// /files answers with JSON. An error has a status and { code, message }.
 async function answer<T>(res: Response): Promise<Result<T>> {
-  const r = (await res.json()) as RpcResponse;
-  return "error" in r ? failed(r.error) : { data: r.result as T, error: null, count: null };
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return failed({ code: ErrorCode.InternalError, message: `the server answered ${res.status}` });
+  }
+  if (!res.ok) return failed(body as RpcError);
+  return { data: body as T, error: null, count: null };
 }
 
 function sizeOf(body: UploadBody): number | undefined {
@@ -87,12 +93,23 @@ export class FilesClient {
 
   async list(prefix = "", opts: { limit?: number; offset?: number } = {}): Promise<Result<FileRow[]>> {
     if (this.#env) return result(await list(this.#env.fe, SERVICE, { bucket: this.bucket, prefix, ...opts }));
-    return this.#rpc("list", { prefix, ...opts });
+    const http = this.#http!;
+    const query = new URLSearchParams({ prefix });
+    if (opts.limit !== undefined) query.set("limit", String(opts.limit));
+    if (opts.offset !== undefined) query.set("offset", String(opts.offset));
+    return answer(await http.fetch(`${http.origin}/files/${encodeURIComponent(this.bucket)}?${query}`));
   }
 
   async remove(names: string[]): Promise<Result<string[]>> {
     if (this.#env) return result(await remove(this.#env.fe, SERVICE, { bucket: this.bucket, names }));
-    return this.#rpc("remove", { names });
+    const http = this.#http!;
+    const removed: string[] = [];
+    for (const name of names) {
+      const r = await answer<string[]>(await http.fetch(`${http.origin}${filePath(this.bucket, name)}`, { method: "DELETE" }));
+      if (r.error) return r;
+      removed.push(...(r.data ?? []));
+    }
+    return { data: removed, error: null, count: null };
   }
 
   // The URL of a file. With the version, the URL of a public file gives the
@@ -112,15 +129,5 @@ export class FilesClient {
     }
     if (!e.secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${DEFAULT_SECRET}` });
     return result(await signedUrl(e.fe, e.secret, { origin: e.origin, bucket: this.bucket, name, expiresIn: opts.expiresIn }));
-  }
-
-  async #rpc<T>(method: string, params: object): Promise<Result<T>> {
-    const http = this.#http!;
-    const res = await http.fetch(`${http.origin}/files/${encodeURIComponent(this.bucket)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    });
-    return answer(res);
   }
 }

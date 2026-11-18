@@ -41,6 +41,10 @@ func genTypes(ctx context.Context, args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	err = schema.CheckNames(snap)
+	if err != nil {
+		return err
+	}
 	opts, err := genOptions(*out, *functions)
 	if err != nil {
 		return err
