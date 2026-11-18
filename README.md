@@ -5,15 +5,15 @@
 
 A typed database, mailbox, auth and file store for Cloudflare Workers, built from your SQL schema. Like Supabase, but on Cloudflare.
 
-You write SQL schema files, plain functions and policies. durabase writes the migrations and the TypeScript types, and it owns the Durable Objects. Your Worker exports each class in one line, and a client in the style of supabase-js reads and writes rows over JSON-RPC 2.0. A customer signs in with a link or a code from one email, and the policies decide which rows and files each caller can read and write.
+You write SQL schema files, plain functions and policies. durabase writes the migrations and the TypeScript types, and it owns the Durable Objects. Your Worker exports each class in one line, and a client in the style of supabase-js reads and writes rows over REST routes in the style of PostgREST. A customer signs in with a link or a code from one email, and the policies decide which rows and files each caller can read and write. An admin agent, such as Claude, manages the whole app over MCP.
 
-> **Status:** 0.0.2. The API can change in each release before 1.0.
+> **Status:** 0.0.4. The API can change in each release before 1.0.
 
 ## What You Get
 
 | Part | What it does |
 |---|---|
-| `database()` | A Durable Object with SQLite. It applies your migrations on the first call after a deploy, and answers JSON-RPC 2.0 calls for rows and functions. |
+| `database()` | A Durable Object with SQLite. It applies your migrations on the first call after a deploy, and answers the calls for rows and functions. |
 | `durabase init` | Writes a new project: a schema, a function, the policies, the Worker and the bindings in `wrangler.jsonc`. |
 | `durabase db diff` | Compares your schema files with your migrations, and writes the next migration and the types. |
 | `durabase gen` | Writes the row types, the function types, the migrations and the policies into one TypeScript file. |
@@ -23,8 +23,9 @@ You write SQL schema files, plain functions and policies. durabase writes the mi
 | `auth()` | A Durable Object that keeps the users, the sign-in codes and the sessions. |
 | `files()` | A Durable Object with one row for each file. R2 keeps the bytes. |
 | `create()`, `remove()` | Make a database, a realm or a mailbox before its first call, and erase it. |
-| `serve()` | The HTTP routes of the databases, the mailboxes, sign-in and the files. |
+| `serve()` | The REST routes of the databases, sign-in and the files. |
 | `studio()` | An admin UI for the rows, the users, the mail, the files and the audit log. |
+| `mcp()` | The admin API as an MCP server at `/mcp`, with an OAuth 2.1 server for the MCP client. |
 | `policies.yaml` | The rules that decide what a caller over HTTP can read and write. |
 
 ## Install
@@ -103,6 +104,7 @@ This command writes `durabase/migrations/0002_add_orders.sql`. Then it writes `d
 
 - `db diff` writes the types only if `durabase/durabase.gen.ts` exists. In a project without `init`, run `npx durabase gen` one time first.
 - After a change to a function or to `policies.yaml`, run `npx durabase gen`.
+- `gen` refuses a table with the name `rpc` or `batch`, because the REST routes use these names.
 - `gen` finds `durabase/functions/index.ts` by itself. For another folder, add `-functions <dir>`. For another output file, add `-out <file>`, and run `gen` after each `db diff`.
 
 ### 4. Write Functions
@@ -136,6 +138,21 @@ export const my_orders = fn.public((tx) => {
 ```
 
 A `DurabaseError` keeps its code, here `-32005`. Each other error gives `-32003`.
+
+Give a zod schema as the first argument. Then the Durable Object checks the arguments before the function runs. The type of the arguments comes from the schema. The handler gets the parsed value, with the defaults:
+
+```ts
+import { z } from "zod";
+
+export const add_counter = fn.public(
+  z.object({ name: z.string().min(1), by: z.number().int().default(1) }),
+  (tx, a) => {
+    tx.sql("UPDATE counters SET value = value + ? WHERE name = ?", a.by, a.name);
+  },
+);
+```
+
+Arguments that do not match the schema give the error `-32602`, with each problem in the message, such as `by: Invalid input: expected number, received string`. MCP shows the schema to the agent as JSON Schema.
 
 ### 5. Export the Durable Object
 
@@ -192,7 +209,7 @@ The first argument of the client is a URI. The scheme names the Durable Object, 
 | Target | Use |
 |---|---|
 | `createClient("db://shop", { env })` | In a Worker. The call goes over Workers RPC to the binding `DB`. The caller is the service role, and the policies do not apply. |
-| `createClient("db://shop")` | In a browser. The call goes to `POST /db/shop` on the site, with the session cookie. The policies apply. |
+| `createClient("db://shop")` | In a browser. The call goes to the REST routes of `/db/shop` on the site, with the session cookie. The policies apply. |
 | `createClient(env.DB, { name })` | In a Worker, with the name of a database. The default name is `db`. |
 | `createClient({ fetcher, url })` | Through a service binding. |
 
@@ -247,11 +264,16 @@ export default {
 
 | Route | URI | Does |
 |---|---|---|
-| `POST /db/<name>` | `db://<name>` | Row calls and functions, as JSON-RPC 2.0 |
-| `POST /auth/main` | `auth://main` | `signInWithOtp`, `verifyOtp`, `getUser` and `signOut` |
+| `GET`, `POST`, `PATCH`, `DELETE /db/<name>/<table>` | `db://<name>/<table>` | Select, insert, update and delete rows |
+| `POST /db/<name>/rpc/<function>` | `db://<name>` | Call a public function |
+| `POST /db/<name>/batch` | `db://<name>` | Several calls in one transaction |
+| `POST /auth/main/otp` | `auth://main` | Send the sign-in email |
+| `POST /auth/main/verify` | `auth://main` | Sign in with the code |
+| `GET /auth/main/user` | `auth://main` | The current user, or `null` |
+| `POST /auth/main/logout` | `auth://main` | Sign out |
 | `GET /auth/main/callback` | | The link of the sign-in email |
-| `GET`, `PUT /files/<bucket>/<name>` | `files://<bucket>/<name>` | A download and an upload |
-| `POST /files/<bucket>` | `files://<bucket>` | `list` and `remove` |
+| `GET /files/<bucket>?prefix=` | `files://<bucket>` | List the files |
+| `GET`, `PUT`, `DELETE /files/<bucket>/<name>` | `files://<bucket>/<name>` | Download, upload and remove a file |
 
 A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies and the public functions are open to these callers. A table with no policy gives no rows to a select, and refuses each write.
 
@@ -259,7 +281,7 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 
 | Option | Default | Use |
 |---|---|---|
-| `maxBody` | `1000000` | The largest JSON-RPC body, in bytes. A larger body gets a 413. An upload has the `maxSize` of its bucket. |
+| `maxBody` | `1000000` | The largest JSON body, in bytes. A larger body gets a 413. An upload has the `maxSize` of its bucket. |
 | `bindings` | `DB`, `AUTH`, `FILES`, `FILES_BUCKET`, `DURABASE_LIMIT` | The names of the bindings: `db`, `auth`, `files`, `filesBucket` and `limit`. |
 | `realm` | `main` | The name of the Auth DO. |
 | `secret` | `DURABASE_AUTH_SECRET` | The binding of the secret. |
@@ -267,6 +289,51 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 | `create` | `[]` | The databases, realms and mailboxes to create on the first request of each isolate. |
 
 `/db/<name>` serves each database that `create()` made. Each other name gets a 404. A batch has 100 calls at most.
+
+### REST Routes
+
+The routes of `/db` follow the style of PostgREST. The client builds these requests for you. Use them directly from another language, or with `curl`:
+
+```bash
+curl 'https://example.com/db/shop/orders?select=id,state,order_items(product_id,quantity)&state=eq.paid&order=created_at.desc&limit=20'
+curl -X PATCH 'https://example.com/db/shop/orders?id=eq.o_1' -H 'Prefer: return=representation' -d '{"state":"shipped"}'
+curl -X POST 'https://example.com/db/shop/rpc/my_orders' -d '{}'
+```
+
+| Part | Syntax |
+|---|---|
+| A filter | `<column>=<op>.<value>`. The operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `in` and `is`. |
+| `like` | `*` is the wildcard: `name=like.Ra*`. |
+| `in` | `id=in.(o_1,o_2)`. A value with a comma goes in double quotes. |
+| `is` | `is.null`, `is.true` or `is.false`. |
+| `select` | `select=id,state,order_items(product_id)`. An embed has one level. |
+| `order` | `order=created_at.desc,id`. The default direction is `asc`. |
+| `limit`, `offset` | Numbers. Only a `GET` takes them. |
+| `Prefer` | `return=representation` gives the changed rows. `resolution=ignore-duplicates` skips an inserted row that breaks a key. |
+| A batch | The body is a list of calls, `[{ "method": "insert", "params": { ... } }]`. |
+
+- A filter value stays text. SQLite converts it to the type of the column, so `amount=gte.100` compares numbers.
+- A select gives the rows with the header `Content-Range: 0-19/*`. A write gives `Content-Range: */<count>`.
+- An insert answers 201. A write with `return=representation` answers 200 with the rows. Each other write answers 204.
+- A failed batch gives the error with the field `failed`, the index of the call that failed.
+- An update and a delete need a filter.
+
+An error has an HTTP status and a JSON body with the code of the Durable Object:
+
+```json
+{ "code": -32005, "message": "no access to insert db://shop/orders" }
+```
+
+| Status | Codes |
+|---|---|
+| 400 | `-32700`, `-32600`, `-32602` |
+| 403 | `-32005` |
+| 404 | `-32601`, `-32007` |
+| 406 | `-32004` |
+| 409 | `-32002` |
+| 422 | `-32003` |
+| 429 | `-32006` |
+| 500 | Each other code |
 
 ### Rate Limit
 
@@ -282,7 +349,7 @@ A call over HTTP is `anon`, or `authenticated` after sign-in. Only the policies 
 ```
 
 - The key of one count is the IP address of the caller, the scheme and the name, such as `203.0.113.7 db/shop`. So each database, each bucket and the sign-in have their own count for one IP address.
-- A caller over the limit gets a 429 with the header `Retry-After: 60` and the JSON-RPC error `-32006`.
+- A caller over the limit gets a 429 with the header `Retry-After: 60` and the error `-32006`.
 - With no binding, `serve()` limits nothing.
 - Cloudflare counts in each location, so the limit is not exact. The Auth DO keeps the exact limits of one email address.
 
@@ -448,7 +515,7 @@ const { data: link } = await printables.createSignedUrl("atlas/india.pdf", { exp
 - A signed link needs no call to the Durable Object. A new upload or a remove of the file stops the link.
 - A download of a private file needs the `select` rule.
 - Each download has the headers `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`, so an uploaded HTML file cannot run script on the site.
-- Each JSON answer of `/files` is JSON-RPC 2.0, as on `/db` and `/auth`. The client gives `{ data, error }`.
+- An error of `/files` has an HTTP status and the body `{ code, message }`, as on `/db` and `/auth`. The client gives `{ data, error }`.
 - An upload to a name that exists fails, unless `upsert` is true. The bucket refuses a file over `maxSize`, or of a type that is not in `types`.
 
 ## Mailbox
@@ -566,7 +633,7 @@ When an address in `DURABASE_ADMINS` signs in, the studio adds the user to the g
 | Files | The files of each bucket. An admin can delete a file. |
 | Audit | The changes to one database, realm or mailbox, or to the files, the newest first. |
 
-Each change from the studio writes a row into the audit log of the Durable Object that it changed. The row keeps the time, the email of the admin, the action, the path, such as `orders` or `sessions/<id>`, and the detail. A change from `create()` with no `actor` shows as app code.
+The studio and MCP call the same admin actions, such as `rows.select` and `sessions.revoke`. Each change from the studio writes a row into the audit log of the Durable Object that it changed. The row keeps the time, the email of the admin, the action, the path, such as `orders` or `sessions/<id>`, and the detail. A change from `create()` with no `actor` shows as app code.
 
 `studio()` takes these options:
 
@@ -580,9 +647,105 @@ Each change from the studio writes a row into the audit log of the Durable Objec
 | `create` | `[]` | The databases, realms and mailboxes to create on the first request of each isolate. |
 | `bindings` | `DB`, `AUTH`, `MAILBOX`, `FILES`, `FILES_BUCKET` | The names of the bindings. |
 
+## MCP
+
+`mcp()` serves the admin API of the app as an MCP server at `/mcp`. An agent, such as Claude, can read and change each database, user, mailbox and file. It returns `undefined` for each other path:
+
+```ts
+import { mcp, serve, studio } from "@durabaseio/sdk";
+
+export default {
+  async fetch(request: Request, env: Env) {
+    const options = { databases: ["shop"], mailboxes: ["orders@example.com"] };
+    return (
+      (await studio(request, env, options)) ??
+      (await mcp(request, env, options)) ??
+      (await serve(request, env)) ??
+      new Response("not found", { status: 404 })
+    );
+  },
+};
+```
+
+To connect Claude:
+
+1. Do the steps of the studio sign-in: the realm, the mailbox and `DURABASE_ADMINS`.
+2. In Claude, add a custom connector with the URL `https://<your site>/mcp`.
+3. On the consent page of your site, sign in with the email code, and select Allow.
+
+Each tool is one admin action. The tools run as the service role, so the policies do not apply.
+
+| Noun | Actions |
+|---|---|
+| `databases` | `list`, `create`, `remove`, `describe` |
+| `rows` | `select`, `insert`, `update`, `delete` |
+| `functions` | `list`, `call` |
+| `realms` | `list`, `create`, `remove` |
+| `users` | `list`, `get`, `set_groups` |
+| `sessions` | `list`, `revoke` |
+| `mailboxes` | `list`, `create`, `remove` |
+| `messages` | `list`, `get`, `send`, `reply`, `retry`, `move`, `mark_read` |
+| `buckets` | `list` |
+| `files` | `list`, `get_url`, `remove` |
+| `audit` | `list` |
+
+- Each tool has a JSON Schema for its arguments, and the hints `readOnlyHint` and `destructiveHint`.
+- `rows.update` and `rows.delete` need a `where`. Each write gives the changed rows.
+- `functions.call` calls a public or a private function.
+- Each change writes an audit row with the email of the admin and the name of the client, such as `Claude`.
+- The resources are the URIs of the app, such as `db://shop` and `db://shop/orders`. A read gives JSON.
+- The server speaks only MCP `2026-07-28`, over Streamable HTTP with no session. A request of another version gets the error `-32022`.
+
+### OAuth
+
+The Auth DO is the OAuth 2.1 server of the MCP client. The client finds it from the 401 of `/mcp`, so the setup needs no client ID:
+
+| Route | Does |
+|---|---|
+| `GET /.well-known/oauth-protected-resource/mcp` | Names `/mcp` and its authorization server |
+| `GET /.well-known/oauth-authorization-server` | The endpoints and the methods of the server |
+| `GET`, `POST /oauth/authorize` | The consent page |
+| `POST /oauth/token` | Gives tokens for a code or a refresh token |
+
+- A client registers nothing. Its `client_id` is the https URL of its client document, which gives its name and its redirect URIs.
+- The server fetches a client document only over https, from a public host name. It refuses a redirect and a document larger than 5 KB, and stops after 5 seconds.
+- A `redirect_uri` must be in the client document. A redirect to `localhost` or `127.0.0.1` can have any port, and the consent page shows a warning for it.
+- Each client uses PKCE with `S256`, and has no client secret.
+- Only an admin can allow a client. The consent page signs the admin in with the email code.
+- The access token lasts 1 hour, and works only at `/mcp`. A browser session token does not work at `/mcp`, and an MCP token does not work at `/db`.
+- Each refresh gives a new refresh token. A refresh token works only for its client. Each refresh checks the admin again.
+- `sessions.revoke` stops the refresh token of a client. Its access token works until the hour ends.
+
+`mcp()` takes `databases`, `realms`, `mailboxes`, `realm`, `secret`, `admins` and `bindings`, as `studio()` does. It also takes these options:
+
+| Option | Default | Use |
+|---|---|---|
+| `path` | `/mcp` | The path of the MCP endpoint. |
+| `oidcKey` | `OIDC_SIGNING_KEY` | The binding of the signing key of the ID tokens. |
+| `fetch` | The global `fetch` | The fetch of the client documents. |
+
+### OIDC Sign-In
+
+A client that asks for the scopes `openid email` gets an OIDC ID token with the email of the user. Another app, such as a LittleWork workspace, can then sign a person in with the email code of your site.
+
+1. Make an ES256 key. This command prints a private JWK:
+   ```bash
+   node -e 'crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign"]).then(k=>crypto.subtle.exportKey("jwk",k.privateKey)).then(j=>console.log(JSON.stringify(j)))'
+   ```
+2. Put the JWK in the secret `OIDC_SIGNING_KEY`:
+   ```bash
+   npx wrangler secret put OIDC_SIGNING_KEY
+   ```
+
+- `/.well-known/openid-configuration` and `/.well-known/jwks.json` describe the server and the public key.
+- Each user of the realm can sign in. The group `admin` is not necessary.
+- The ID token lasts 5 minutes, and has the claims `iss`, `sub`, `aud`, `email`, `email_verified` and `nonce`. The client gets no refresh token, and its access token works at no route.
+- The first sign-in to a client shows Allow and Deny. The next sign-in of the same user goes back to the client with no page.
+- To change the key, set a new secret.
+
 ## Protocol
 
-Each call is a JSON-RPC 2.0 request. A batch is an array of requests, and it runs in one transaction.
+Code with a binding calls a Durable Object with JSON-RPC 2.0 over Workers RPC. The REST routes of `serve()` turn each request into one of these calls. A batch is an array of requests, and it runs in one transaction.
 
 | Method | Params |
 |---|---|
@@ -611,6 +774,7 @@ The Durable Object accepts only the table and column names of its schema. Each v
 | -32004 | `single()` got no row, or more than one row. |
 | -32005 | A policy refused the call. |
 | -32006 | The caller sent too many requests. |
+| -32007 | The database, the realm or the mailbox does not exist. |
 | -32603 | An internal error. |
 
 A caller over HTTP gets a fixed message for `-32000`, `-32002` and `-32603`. If a function throws an error that is not a `DurabaseError`, the caller gets `the function <name> failed`. The message of SQLite or of the exception goes to the log of the Worker. To give a message to a caller over HTTP, throw a `DurabaseError` in the function. Code with a binding gets each message.
