@@ -19,15 +19,14 @@
 
 import { adminOf, ADMIN_GROUP } from "../admin/admins";
 import { runAction, type Answer } from "../admin/catalog";
-import type { AuthDO } from "../auth/auth";
+import { appEnv } from "../app";
 import { authenticate } from "../auth/session";
 import { createListed } from "../create";
 import type { DatabaseRpc } from "../database";
 import type { FilesBindings } from "../files/ops";
 import { MAX_BODY, readJson, withCookies } from "../http";
-import { DEFAULT_REALM, DEFAULT_SECRET } from "../names";
 import { ErrorCode, type RpcError } from "../protocol";
-import { BINDINGS, type Scheme } from "../uri";
+import type { Scheme } from "../uri";
 import { page } from "./page";
 
 export interface StudioOptions {
@@ -64,7 +63,8 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return undefined;
 
   const rest = url.pathname.slice(base.length);
-  const realm = options.realm ?? DEFAULT_REALM;
+  const app = appEnv(env, options);
+  const realm = app.realm;
   if (rest === "" || rest === "/") {
     if (request.method !== "GET") return new Response("use GET", { status: 405 });
     return new Response(page({ realm, base }), {
@@ -80,14 +80,8 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   if (request.method !== "POST") return failed({ code: ErrorCode.InvalidRequest, message: "use POST" }, 405);
 
   const e = env as Env;
-  const secretName = options.secret ?? DEFAULT_SECRET;
-  const secret = typeof e[secretName] === "string" ? (e[secretName] as string) : undefined;
-  if (!secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${secretName}` }, 500);
-
-  const authBinding = options.bindings?.auth ?? BINDINGS.auth;
-  const authNs = e[authBinding] as DurableObjectNamespace<AuthDO> | undefined;
-  if (!authNs) return failed({ code: ErrorCode.InternalError, message: `the Worker has no binding ${authBinding}` }, 500);
-  const authDO = () => authNs.get(authNs.idFromName(realm));
+  const { secret, authDO } = app;
+  if (!secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
 
   const session = await authenticate(request, secret, authDO);
   if (session.auth.role !== "authenticated") {
@@ -124,7 +118,7 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
       },
     };
   } else {
-    const ctx = { env: e, options: { ...options, realm }, actor: admin.email, origin: url.origin, secret };
+    const ctx = { env: e, app, options, actor: admin.email, origin: url.origin };
     answer = await runAction(ctx, call.method, params);
   }
   return withCookies(Response.json(answer, { headers: { "cache-control": "no-store" } }), session.cookies);

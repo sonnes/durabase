@@ -36,26 +36,26 @@ const encoder = new TextEncoder();
 const keys = new Map<string, Promise<SigningKey>>();
 
 // The signing key of a secret value. The key of each value is made one time
-// in each isolate.
-export function signingKey(value: string): Promise<SigningKey> {
+// in each isolate. The errors name the binding of the secret.
+export function signingKey(value: string, binding: string): Promise<SigningKey> {
   let k = keys.get(value);
   if (!k) {
-    k = importKey(value);
+    k = importKey(value, binding);
     keys.set(value, k);
     k.catch(() => keys.delete(value));
   }
   return k;
 }
 
-async function importKey(value: string): Promise<SigningKey> {
+async function importKey(value: string, binding: string): Promise<SigningKey> {
   let jwk: JsonWebKey & { kid?: string };
   try {
     jwk = JSON.parse(value) as JsonWebKey & { kid?: string };
   } catch {
-    throw new Error(`the secret ${DEFAULT_OIDC_KEY} must be a JWK in JSON`);
+    throw new Error(`the secret ${binding} must be a JWK in JSON`);
   }
   if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.d || !jwk.x || !jwk.y) {
-    throw new Error(`the secret ${DEFAULT_OIDC_KEY} must be a private JWK of the curve P-256`);
+    throw new Error(`the secret ${binding} must be a private JWK of the curve P-256`);
   }
   const privateKey = await crypto.subtle.importKey(
     "jwk",

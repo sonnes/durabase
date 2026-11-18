@@ -22,8 +22,8 @@ import { create, remove } from "../create";
 import type { DatabaseRpc, Described } from "../database";
 import type { FilesDO } from "../files/files";
 import { filesEnv, list as listFiles, remove as removeFiles, signedUrl, type FilesBindings } from "../files/ops";
+import type { AppEnv } from "../app";
 import { MarkReadInput, MoveInput, ReplyInput, RetryInput, SendInput } from "../mailbox/functions";
-import { DEFAULT_REALM } from "../names";
 import { Column, ErrorCode, Where, type RpcError, type RpcResponse } from "../protocol";
 import { BINDINGS, parseUri, type Address, type Scheme } from "../uri";
 
@@ -43,6 +43,8 @@ export interface AdminOptions {
 // The caller of an action.
 export interface AdminContext {
   env: Record<string, unknown>;
+  // The secret, the realm and the Auth DO of the app.
+  app: AppEnv;
   options: AdminOptions;
   // The email of the admin, for the audit rows.
   actor: string;
@@ -50,8 +52,6 @@ export interface AdminContext {
   via?: string;
   // The origin of the site, for files.get_url.
   origin: string;
-  // The secret that signs the file links.
-  secret?: string;
 }
 
 export type Answer = { result: unknown } | { error: RpcError };
@@ -115,7 +115,7 @@ function stub(ctx: AdminContext, scheme: Exclude<Scheme, "files">, name: string)
 }
 
 function realmOf(ctx: AdminContext, realm: string | undefined): string {
-  return realm ?? ctx.options.realm ?? DEFAULT_REALM;
+  return realm ?? ctx.app.realm;
 }
 
 // One call to a DO, as the service role.
@@ -461,8 +461,9 @@ export const ACTIONS: readonly Action[] = [
     input: Bucket.extend({ name: Name, expires_in: z.number().int().min(1).max(7 * 24 * 3600).default(3600).describe("Seconds") }),
     hints: { readOnly: true },
     run: async (ctx, a) => {
-      if (!ctx.secret) return { error: { code: ErrorCode.InternalError, message: "the Worker needs the secret DURABASE_AUTH_SECRET" } };
-      const out = await signedUrl(files(ctx), ctx.secret, { origin: ctx.origin, bucket: a.bucket, name: a.name, expiresIn: a.expires_in });
+      const secret = ctx.app.secret;
+      if (!secret) return { error: { code: ErrorCode.InternalError, message: `the Worker needs the secret ${ctx.app.secretName}` } };
+      const out = await signedUrl(files(ctx), secret, { origin: ctx.origin, bucket: a.bucket, name: a.name, expiresIn: a.expires_in });
       return out.ok ? { result: out.value } : { error: out.error };
     },
   }),

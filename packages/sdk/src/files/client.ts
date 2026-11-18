@@ -58,7 +58,7 @@ function sizeOf(body: UploadBody): number | undefined {
 
 export class FilesClient {
   readonly #http?: { fetch: FetchFn; origin: string };
-  readonly #env?: { fe: FilesEnv; secret: string | undefined; origin: string | undefined };
+  readonly #env?: { fe: FilesEnv; secret: string | undefined; secretName: string; origin: string | undefined };
 
   constructor(
     readonly bucket: string,
@@ -66,10 +66,12 @@ export class FilesClient {
   ) {
     const env = options.env;
     if (env) {
-      const secret = (env as Record<string, unknown>)[options.secret ?? DEFAULT_SECRET];
+      const secretName = options.secret ?? DEFAULT_SECRET;
+      const secret = (env as Record<string, unknown>)[secretName];
       this.#env = {
         fe: filesEnv(env, options.bindings),
         secret: typeof secret === "string" ? secret : undefined,
+        secretName,
         origin: options.origin?.replace(/\/+$/, ""),
       };
     } else {
@@ -127,7 +129,7 @@ export class FilesClient {
     if (!e.origin) {
       return failed({ code: ErrorCode.InvalidRequest, message: "createSignedUrl needs the origin of the site, such as createClient(uri, { env, origin })" });
     }
-    if (!e.secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${DEFAULT_SECRET}` });
+    if (!e.secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${e.secretName}` });
     return result(await signedUrl(e.fe, e.secret, { origin: e.origin, bucket: this.bucket, name, expiresIn: opts.expiresIn }));
   }
 }

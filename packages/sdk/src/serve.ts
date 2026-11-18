@@ -17,10 +17,11 @@
 // the DO decide what it can read and write. Code with a binding to the DO
 // skips serve(), and is the service role.
 
+import { appEnv, type AppEnv } from "./app";
 import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
 import { authenticate, clearCookies, clearSignInCookie, isLocalOrigin, readNonce, sameOrigin, sessionCookies, signInCookie, type Session } from "./auth/session";
-import { MIN_SECRET, randomToken } from "./auth/tokens";
+import { randomToken } from "./auth/tokens";
 import { createListed } from "./create";
 import type { DatabaseRpc } from "./database";
 import type { FilesBindings } from "./files/ops";
@@ -28,7 +29,6 @@ import { serveFiles } from "./files/serve";
 import { DEFAULT_LIMIT, limitRequest, type Limiter } from "./limit";
 import { MAX_BODY, readOptionalJson, restError, withCookies } from "./http";
 import { ErrorCode, type RpcError } from "./protocol";
-import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
 import { parseRest, restResponse } from "./rest";
 import { BINDINGS, parseRoute, type Address } from "./uri";
 
@@ -64,11 +64,8 @@ export async function serve(request: Request, env: unknown, options: ServeOption
   // serve() has no route for a Mailbox.
   if (!route || route.scheme === "mail") return undefined;
   const e = env as Env;
-  const secretName = options.secret ?? DEFAULT_SECRET;
-  const secret = typeof e[secretName] === "string" ? (e[secretName] as string) : undefined;
-  if (secret !== undefined && secret.length < MIN_SECRET) {
-    throw new Error(`the secret ${secretName} must have ${MIN_SECRET} characters or more`);
-  }
+  const app = appEnv(env, options);
+  const { secret, authDO } = app;
 
   // The limit comes before each call to a Durable Object.
   const limiter = e[options.bindings?.limit ?? DEFAULT_LIMIT] as Limiter | undefined;
@@ -76,15 +73,10 @@ export async function serve(request: Request, env: unknown, options: ServeOption
   if (refused) return refused;
 
   const maxBody = options.maxBody ?? MAX_BODY;
-  const realm = options.realm ?? DEFAULT_REALM;
-  const authDO = () => {
-    const ns = binding<DurableObjectNamespace<AuthDO>>(e, options.bindings?.auth ?? BINDINGS.auth);
-    return ns.get(ns.idFromName(realm));
-  };
 
   switch (route.scheme) {
     case "auth":
-      return serveAuth(request, route, realm, secret, authDO, maxBody);
+      return serveAuth(request, route, app, maxBody);
     case "files":
       return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO));
     case "db": {
@@ -92,7 +84,7 @@ export async function serve(request: Request, env: unknown, options: ServeOption
         const message = "use a REST route, such as GET /db/<name>/<table> or POST /db/<name>/rpc/<function>";
         return restError({ code: ErrorCode.MethodNotFound, message }, 404);
       }
-      return serveRest(request, e, route, options, maxBody, () => authenticate(request, secret, authDO));
+      return serveRest(request, app, route, options, maxBody, () => authenticate(request, secret, authDO));
     }
   }
 }
@@ -100,7 +92,7 @@ export async function serve(request: Request, env: unknown, options: ServeOption
 // A REST request of /db/<name>/…: one call, or one batch, of the Database DO.
 async function serveRest(
   request: Request,
-  e: Env,
+  app: AppEnv,
   route: Address,
   options: ServeOptions,
   maxBody: number,
@@ -123,7 +115,7 @@ async function serveRest(
   if (!parsed.ok) return restError(parsed.error, parsed.status);
 
   const s = await session();
-  const ns = binding<DurableObjectNamespace>(e, options.bindings?.db ?? BINDINGS.db);
+  const ns = app.binding<DurableObjectNamespace>(options.bindings?.db ?? BINDINGS.db);
   const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
   const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
   const envelopes = parsed.calls.map((c, i) => ({ jsonrpc: "2.0", id: i, method: c.method, params: c.params }));
@@ -134,13 +126,12 @@ async function serveRest(
 async function serveAuth(
   request: Request,
   route: Address,
-  realm: string,
-  secret: string | undefined,
-  authDO: () => DurableObjectStub<AuthDO>,
+  app: AppEnv,
   maxBody: number,
 ): Promise<Response | undefined> {
+  const { realm, secret, authDO } = app;
   if (route.authority !== realm) return restError({ code: ErrorCode.InvalidRequest, message: `unknown realm: ${route.authority}` }, 404);
-  if (!secret) return restError({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${DEFAULT_SECRET}` }, 500);
+  if (!secret) return restError({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
 
   if (route.path.length === 1 && route.path[0] === "callback" && request.method === "GET") {
     return callback(request, secret, authDO);
@@ -269,12 +260,4 @@ function userOf(session: Session) {
   if (session.auth.role !== "authenticated") return null;
   const { sub, email, role, groups } = session.auth;
   return { id: sub, email, role, groups };
-}
-
-
-
-function binding<T>(env: Env, name: string): T {
-  const value = env[name];
-  if (!value) throw new Error(`the Worker has no binding ${name}`);
-  return value as T;
 }

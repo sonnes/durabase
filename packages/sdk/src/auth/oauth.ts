@@ -41,9 +41,9 @@ export interface OAuthOptions {
   authDO: () => DurableObjectStub<AuthDO>;
   // The fetch of the client documents. The default is the global fetch.
   fetch?: FetchFn;
-  // The private JWK of the ID tokens, from the secret OIDC_SIGNING_KEY.
-  // With none, the server gives no ID token.
-  oidcKey?: string;
+  // The private JWK of the ID tokens, and its binding. With none, the server
+  // gives no ID token.
+  oidcKey?: { binding: string; value: string };
 }
 
 // The life of an access token of /mcp.
@@ -73,6 +73,13 @@ export function resourceMetadataUrl(origin: string, path: string): string {
 }
 
 // The answer of an OAuth route, or undefined if the path is not one.
+// True if the path is a route of oauth(). mcp() checks it before it reads the
+// bindings, so a request to another route of the app does not depend on them.
+export function isOAuthPath(pathname: string, mcpPath: string): boolean {
+  const paths = [AUTHORIZE, TOKEN, RESOURCE_METADATA, `${RESOURCE_METADATA}${mcpPath}`, SERVER_METADATA, OPENID_METADATA, JWKS];
+  return paths.includes(pathname);
+}
+
 export async function oauth(request: Request, env: unknown, options: OAuthOptions): Promise<Response | undefined> {
   const url = new URL(request.url);
   const resource = `${url.origin}${options.path}`;
@@ -85,9 +92,10 @@ export async function oauth(request: Request, env: unknown, options: OAuthOption
       bearer_methods_supported: ["header"],
     });
   }
-  const oidc = options.oidcKey !== undefined;
+  const oidcKey = options.oidcKey;
+  const oidc = oidcKey !== undefined;
   if (url.pathname === JWKS && oidc) {
-    const key = await signingKey(options.oidcKey!);
+    const key = await signingKey(oidcKey.value, oidcKey.binding);
     return metadata(request, { keys: [key.publicJwk] }, 600);
   }
   const isServerMetadata = url.pathname === SERVER_METADATA || (url.pathname === OPENID_METADATA && oidc);
@@ -428,7 +436,9 @@ async function issue(ctx: Context, user: User, sid: string, counter: number, cli
 // sessions, so it gets no refresh token. OIDC needs an access_token in the
 // answer, so it gets a random one, which no route of durabase accepts.
 async function issueIdToken(ctx: Context, user: User, clientId: string, scope: string, nonce: string | null): Promise<Response> {
-  const key = await signingKey(ctx.options.oidcKey ?? "");
+  const oidcKey = ctx.options.oidcKey;
+  if (!oidcKey) throw new Error("the server has no OIDC signing key");
+  const key = await signingKey(oidcKey.value, oidcKey.binding);
   const body = {
     access_token: randomToken(),
     token_type: "Bearer",

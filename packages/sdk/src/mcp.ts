@@ -17,15 +17,14 @@
 
 import { adminOf } from "./admin/admins";
 import { ACTIONS, findAction, inputSchema, runAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
-import type { AuthDO } from "./auth/auth";
-import { oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
+import { appEnv, type AppEnv } from "./app";
+import { isOAuthPath, oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
 import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
 import { filesEnv } from "./files/ops";
 import { MAX_BODY, readJson } from "./http";
-import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
 import { ErrorCode, type Id, type RpcError } from "./protocol";
-import { BINDINGS, parseUri } from "./uri";
+import { parseUri } from "./uri";
 
 export const MCP_VERSION = "2026-07-28";
 
@@ -70,19 +69,21 @@ interface Request_ {
 export async function mcp(request: Request, env: unknown, options: McpOptions = {}): Promise<Response | undefined> {
   const url = new URL(request.url);
   const path = (options.path ?? "/mcp").replace(/\/$/, "");
+  const isOurs = url.pathname === path || isOAuthPath(url.pathname, path);
+  if (!isOurs) return undefined;
   const e = env as Env;
-  const secret = e[options.secret ?? DEFAULT_SECRET] as string | undefined;
-  const realm = options.realm ?? DEFAULT_REALM;
-  const authNs = e[options.bindings?.auth ?? BINDINGS.auth] as DurableObjectNamespace<AuthDO>;
-  if (secret) {
+  const app = appEnv(env, options);
+  if (app.secret) {
+    const oidcBinding = options.oidcKey ?? DEFAULT_OIDC_KEY;
+    const oidcValue = app.optionalString(oidcBinding);
     const answer = await oauth(request, env, {
       path,
-      realm,
-      secret,
+      realm: app.realm,
+      secret: app.secret,
       admins: options.admins,
-      authDO: () => authNs.get(authNs.idFromName(realm)),
+      authDO: app.authDO,
       fetch: options.fetch,
-      oidcKey: typeof e[options.oidcKey ?? DEFAULT_OIDC_KEY] === "string" ? (e[options.oidcKey ?? DEFAULT_OIDC_KEY] as string) : undefined,
+      oidcKey: oidcValue === undefined ? undefined : { binding: oidcBinding, value: oidcValue },
     });
     if (answer) return answer;
   }
@@ -95,7 +96,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
     return rpcError(null, { code: ErrorCode.InvalidRequest, message: "the Origin header is not the origin of this server" }, 403);
   }
 
-  const caller = await authorize(request, e, secret, `${url.origin}${path}`, options);
+  const caller = await authorize(request, e, app, `${url.origin}${path}`, options);
   if (caller instanceof Response) return caller;
 
   const read = await readJson(request, MAX_BODY);
@@ -113,11 +114,11 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
   const clientInfo = (req.params._meta as Record<string, { name?: string }> | undefined)?.["io.modelcontextprotocol/clientInfo"];
   const ctx: AdminContext = {
     env: e,
-    options: { ...options, realm },
+    app,
+    options,
     actor: caller.email,
     via: caller.client ?? (typeof clientInfo?.name === "string" ? clientInfo.name.slice(0, 100) : "MCP"),
     origin: url.origin,
-    secret,
   };
   return dispatch(ctx, req);
 }
@@ -128,14 +129,15 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
 async function authorize(
   request: Request,
   e: Env,
-  secret: string | undefined,
+  app: AppEnv,
   resource: string,
   options: McpOptions,
 ): Promise<{ email: string; client?: string } | Response> {
   const origin = new URL(resource).origin;
   const path = new URL(resource).pathname;
   const challenge = { "www-authenticate": `Bearer resource_metadata="${resourceMetadataUrl(origin, path)}"` };
-  if (!secret) return rpcError(null, { code: ErrorCode.InternalError, message: `the Worker needs the secret ${DEFAULT_SECRET}` }, 500);
+  const secret = app.secret;
+  if (!secret) return rpcError(null, { code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
   const header = request.headers.get("authorization");
   if (!header?.startsWith("Bearer ")) {
     return rpcError(null, { code: ErrorCode.Forbidden, message: "the request needs an access token" }, 401, challenge);
@@ -276,7 +278,7 @@ async function resourcesOf(ctx: AdminContext) {
   const o = ctx.options;
   const out: { uri: string; name: string; description: string; mimeType: string }[] = [];
   for (const name of o.databases ?? []) out.push({ uri: `db://${name}`, name, description: "A database: its tables and schema", mimeType: "application/json" });
-  for (const name of o.realms ?? [o.realm ?? DEFAULT_REALM]) {
+  for (const name of o.realms ?? [ctx.app.realm]) {
     out.push({ uri: `auth://${name}`, name, description: "A realm: its newest users", mimeType: "application/json" });
   }
   for (const name of o.mailboxes ?? []) out.push({ uri: `mail://${name}`, name, description: "A mailbox: its newest messages", mimeType: "application/json" });
