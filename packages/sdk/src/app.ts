@@ -30,8 +30,8 @@ export interface AppEnv {
   realm: string;
   // The Auth DO of the realm. It throws if the Worker has no Auth binding.
   authDO(): DurableObjectStub<AuthDO>;
-  // The DO of this name in the namespace of the binding. It throws if the
-  // Worker has no such binding.
+  // The DO of this name in the namespace of the binding. The name is lower
+  // case, as in a URI. It throws if the Worker has no such binding.
   stub<T extends Rpc.DurableObjectBranded | undefined = undefined>(
     binding: string,
     name: string,
@@ -61,7 +61,7 @@ export function appEnv(env: unknown, options: AppOptions = {}): AppEnv {
     options?: DurableObjectNamespaceGetDurableObjectOptions,
   ): DurableObjectStub<T> => {
     const ns = binding<DurableObjectNamespace<T>>(name);
-    return ns.get(ns.idFromName(id), options);
+    return ns.get(ns.idFromName(id.toLowerCase()), options);
   };
 
   const secretName = options.secret ?? DEFAULT_SECRET;
@@ -69,7 +69,7 @@ export function appEnv(env: unknown, options: AppOptions = {}): AppEnv {
   if (secret !== undefined && secret.length < MIN_SECRET) {
     throw new Error(`the secret ${secretName} must have ${MIN_SECRET} characters or more`);
   }
-  const realm = options.realm ?? DEFAULT_REALM;
+  const realm = (options.realm ?? DEFAULT_REALM).toLowerCase();
   const authBinding = options.bindings?.auth ?? BINDINGS.auth;
   return {
     secret,

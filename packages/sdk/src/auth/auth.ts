@@ -17,6 +17,7 @@ import { migrations } from "./auth.gen";
 import * as functions from "./functions";
 import type { Exchanged, GrantKind, Refreshed, User, Verified } from "./functions";
 import { CODE_MINUTES } from "./functions";
+import { callbackPath } from "./routes";
 import { isLocalOrigin } from "./session";
 import { codeHash, linkHash, oauthCodeHash, pkceChallenge, randomCode, randomToken } from "./tokens";
 
@@ -57,7 +58,7 @@ function defaultEmail(m: SignInEmail): { subject: string; text: string } {
   };
 }
 
-export function normalEmail(email: string): string {
+function normalEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
@@ -117,7 +118,7 @@ export function auth(options: AuthOptions) {
 
       const site = (options.site ?? origin).replace(/\/+$/, "");
       const after = next && next !== "/" ? `&next=${encodeURIComponent(next)}` : "";
-      const link = `${site}/auth/${encodeURIComponent(this.realm)}/callback?token=${token}${after}`;
+      const link = `${site}${callbackPath(this.realm)}?token=${token}${after}`;
       const message = render({ email: address, link, code, minutes: CODE_MINUTES });
       // Local email goes to no inbox, so wrangler dev shows the code in its log.
       if (isLocalOrigin(origin)) console.log(`durabase: the sign-in code for ${address} is ${code}`);

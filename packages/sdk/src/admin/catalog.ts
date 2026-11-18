@@ -24,8 +24,7 @@ import type { FilesDO } from "../files/files";
 import { filesEnv, list as listFiles, remove as removeFiles, signedUrl, type FilesBindings } from "../files/ops";
 import type { AppEnv } from "../app";
 import { MarkReadInput, MoveInput, ReplyInput, RetryInput, SendInput } from "../mailbox/functions";
-import { Column, ErrorCode, Where, type RpcError, type RpcResponse } from "../protocol";
-import { inputJsonSchema, issuesMessage } from "../rpc";
+import { Column, ErrorCode, invalidParams, Where, type RpcError, type RpcResponse } from "../protocol";
 import { BINDINGS, parseUri, type Address, type Scheme } from "../uri";
 
 export interface AdminOptions {
@@ -114,7 +113,7 @@ type Target = { stub: DatabaseRpc } | { error: RpcError };
 // The DO of the database argument: a name of a database, or a URI of a
 // database, a realm or a mailbox.
 function database(ctx: AdminContext, nameOrUri: string): Target {
-  if (!nameOrUri.includes("://")) return stub(ctx, "db", nameOrUri.toLowerCase());
+  if (!nameOrUri.includes("://")) return stub(ctx, "db", nameOrUri);
   let address: Address;
   try {
     address = parseUri(nameOrUri);
@@ -127,6 +126,8 @@ function database(ctx: AdminContext, nameOrUri: string): Target {
   return stub(ctx, address.scheme, address.authority);
 }
 
+// The DO of a name. A name is lowercase, as in a URI, so help@x and Help@x
+// are one mailbox.
 function stub(ctx: AdminContext, scheme: Exclude<Scheme, "files">, name: string): Target {
   const binding = ctx.options.bindings?.[scheme] ?? BINDINGS[scheme];
   return { stub: ctx.app.stub(binding, name) as unknown as DatabaseRpc };
@@ -147,10 +148,15 @@ async function rows(target: Target, params: object): Promise<Answer> {
   return "error" in out ? out : { result: (out.result as { rows: unknown[] }).rows };
 }
 
+// The detail of an audit row as JSON, with the MCP client of the caller.
+function detailOf(ctx: AdminContext, detail?: object): string | undefined {
+  const full = ctx.via ? { ...detail, via: ctx.via } : detail;
+  return full === undefined ? undefined : JSON.stringify(full);
+}
+
 async function audit(ctx: AdminContext, target: Target, action: string, path: string, detail?: object): Promise<void> {
   if ("error" in target) return;
-  const full = ctx.via ? { ...detail, via: ctx.via } : detail;
-  await target.stub.record(ctx.actor, action, path, full === undefined ? undefined : JSON.stringify(full));
+  await target.stub.record(ctx.actor, action, path, detailOf(ctx, detail));
 }
 
 async function change(ctx: AdminContext, target: Target, method: string, params: unknown, action: string, path: string, detail?: object): Promise<Answer> {
@@ -494,7 +500,7 @@ export const ACTIONS: readonly Action[] = [
       const fe = files(ctx);
       const out = await removeFiles(fe, SERVICE, { bucket: a.bucket, names: a.names });
       if (!out.ok) return { error: out.error };
-      const detail = ctx.via ? JSON.stringify({ via: ctx.via }) : undefined;
+      const detail = detailOf(ctx);
       for (const name of out.value) await (fe.files as unknown as FilesDO).record(ctx.actor, "delete", `${a.bucket}/${name}`, detail);
       return { result: out.value };
     },
@@ -528,14 +534,14 @@ export function findAction(name: string): Action | undefined {
 }
 
 export async function runAction(ctx: AdminContext, name: string, args: unknown): Promise<Answer> {
-  const a = BY_NAME.get(name);
+  const a = findAction(name);
   if (!a) return { error: { code: ErrorCode.MethodNotFound, message: `unknown action: ${name}` } };
   return callAction(ctx, a, args);
 }
 
 export async function callAction(ctx: AdminContext, a: Action, args: unknown): Promise<Answer> {
   const parsed = a.input.safeParse(args ?? {});
-  if (!parsed.success) return { error: { code: ErrorCode.InvalidParams, message: issuesMessage(parsed.error) } };
+  if (!parsed.success) return { error: invalidParams(parsed.error).toJSON() };
   try {
     return await a.run(ctx, parsed.data);
   } catch (error) {
@@ -564,8 +570,4 @@ export function uriAction(uri: string): { name: string; args: Record<string, unk
   if (scheme === "auth") return { name: "databases.describe", args: { database: `auth://${authority}` } };
   if (scheme === "mail") return { name: "messages.list", args: { mailbox: authority } };
   return { name: "files.list", args: { bucket: authority } };
-}
-
-export function inputSchema(a: Action): Record<string, unknown> {
-  return inputJsonSchema(a.input);
 }

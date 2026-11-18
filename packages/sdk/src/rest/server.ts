@@ -6,6 +6,7 @@ import {
   DurabaseError,
   ErrorCode,
   FUNCTION_PREFIX,
+  isRecord,
   type Call,
   type DeleteParams,
   type InsertParams,
@@ -95,16 +96,14 @@ function parse(input: RestInput): RestRequest {
     }
     case "POST": {
       const body = input.body;
-      const isRow = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
       const rows = Array.isArray(body) ? body : [body];
-      if (!rows.every(isRow)) throw invalid("the body must be a row or a list of rows");
+      if (!rows.every(isRecord)) throw invalid("the body must be a row or a list of rows");
       const params = withReturning({ table, rows, ...(prefer.ignoreDuplicates ? { onConflict: "ignore" } : {}) }) as InsertParams;
       return { ok: true, kind: "insert", calls: [{ method: "insert", params }], representation: prefer.representation };
     }
     case "PATCH": {
       const set = input.body;
-      const isObject = typeof set === "object" && set !== null && !Array.isArray(set);
-      if (!isObject) throw invalid("the body must be one object of columns");
+      if (!isRecord(set)) throw invalid("the body must be one object of columns");
       const params = withReturning(withWhere({ table, set })) as UpdateParams;
       return { ok: true, kind: "update", calls: [{ method: "update", params }], representation: prefer.representation };
     }

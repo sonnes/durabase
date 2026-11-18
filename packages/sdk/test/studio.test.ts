@@ -261,6 +261,19 @@ describe("the mail section", () => {
     const { data } = await mail.from("messages").select("folder", "attempts", "error").eq("id", id);
     expect(data).toEqual([{ folder: "outbox", attempts: 0, error: null }]);
   });
+
+  it("reads the same mailbox for an address in upper case", async () => {
+    const stub = env.MAILBOX.get(env.MAILBOX.idFromName("orders@shop.example"));
+    const id = crypto.randomUUID();
+    await runInDurableObject(stub, (_i, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO messages (id, folder, thread_id, from_address, to_addresses, subject, created_at) VALUES (?, 'trash', ?, 'orders@shop.example', '[\"a@example.com\"]', 'Hi', ?)",
+        id, id, Date.now(),
+      );
+    });
+    const out = await call<{ id: string }[]>(await admin(), "messages.list", { mailbox: "Orders@Shop.Example", folder: "trash", limit: 500 });
+    expect(out.result?.map((m) => m.id)).toContain(id);
+  });
 });
 
 describe("the files section", () => {

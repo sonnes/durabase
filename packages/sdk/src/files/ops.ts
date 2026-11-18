@@ -54,6 +54,11 @@ export function r2Key(bucket: string, name: string, version: string): string {
   return `${bucket}/${name}/${version}`;
 }
 
+// The string that the signature of a signed link covers: one version of a file.
+export function signedFile(bucket: string, name: string, version: string): string {
+  return `${bucket}/${name}/${version}`;
+}
+
 export interface Uploaded {
   name: string;
   version: string;
@@ -139,7 +144,7 @@ export async function signedUrl(
   if (!r.ok) return r;
   if (!r.value) return { ok: false, error: notFound(a.bucket, a.name) };
   const exp = Math.floor(Date.now() / 1000) + a.expiresIn;
-  const sig = await signFile(secret, `${a.bucket}/${a.name}/${r.value.version}`, exp);
+  const sig = await signFile(secret, signedFile(a.bucket, a.name, r.value.version), exp);
   return { ok: true, value: `${a.origin}${filePath(a.bucket, a.name)}?v=${r.value.version}&exp=${exp}&sig=${sig}` };
 }
 

@@ -12,14 +12,12 @@
 import { appEnv, type AppEnv } from "../app";
 import { SERVICE } from "../caller";
 import type { ClientOptions } from "../client";
-import { ErrorCode } from "../protocol";
+import { ErrorCode, type FetchFn } from "../protocol";
 import { failed, readAnswer } from "../rest/client";
 import type { Result } from "../types";
 import { filePath, routeOf } from "../uri";
 import type { FileRow, Outcome } from "./files";
 import { filesEnv, list, remove, signedUrl, upload, type FilesEnv, type Uploaded } from "./ops";
-
-type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
 export type UploadBody = ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob;
 

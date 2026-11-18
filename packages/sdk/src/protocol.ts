@@ -50,6 +50,27 @@ export class DurabaseError extends Error implements RpcError {
   }
 }
 
+// A fetch function: the global fetch, or a binding of a Worker.
+export type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
+
+// True if v is a plain JSON object: not null and not an array.
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+// The InvalidParams error of a zod mismatch. The message has the path and
+// the message of each issue, such as "table: Invalid input".
+export function invalidParams(error: z.ZodError): DurabaseError {
+  const issues = error.issues.map((i) => ({ path: i.path.map(String), message: i.message }));
+  const message = issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
+  return new DurabaseError(ErrorCode.InvalidParams, message, { issues });
+}
+
+// The JSON Schema of the input of a zod schema.
+export function inputJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  return z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+}
+
 // The message of these errors comes from SQLite or from an exception, so it
 // can name tables, columns and code of the app.
 const INTERNAL: Record<number, string> = {

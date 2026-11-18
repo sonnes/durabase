@@ -9,13 +9,14 @@
 // service role and skips the policies. A client over HTTP sends REST requests
 // (rest/client.ts) with the session cookie, and the policies apply.
 
-import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type RowsResult, type RpcBody, type RpcResponse, type Transport } from "./protocol";
+import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type Call, type FetchFn, type RowsResult, type RpcBody, type RpcResponse, type Transport } from "./protocol";
 import { failed, readAnswer, restTransport } from "./rest/client";
 import { Query, type ClientTable } from "./query";
 import type { AnyDatabase, DatabaseShape, Result, TableName } from "./types";
 import { AUTH_ROUTES, authPath, type AuthRoute } from "./auth/routes";
 import { FilesClient } from "./files/client";
 import type { FilesBindings } from "./files/ops";
+import { DEFAULT_REALM } from "./names";
 import { BINDINGS, parseUri, routeOf } from "./uri";
 
 // The binding of any durabase DO: a Database or a Mailbox.
@@ -41,7 +42,7 @@ export interface ClientOptions {
   // link.
   origin?: string;
   // For a URI with no env: the fetch function. The default is fetch.
-  fetch?: (input: RequestInfo, init?: RequestInit) => Promise<Response>;
+  fetch?: FetchFn;
   // For a URI with an env: the binding. The default comes from the scheme:
   // DB, MAILBOX or AUTH.
   binding?: string;
@@ -54,9 +55,7 @@ export interface ClientOptions {
   secret?: string;
 }
 
-export const DEFAULT_NAME = "db";
-
-type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
+const DEFAULT_NAME = "db";
 
 interface Http {
   fetch: FetchFn;
@@ -162,10 +161,10 @@ export class DurabaseClient<DB extends DatabaseShape = AnyDatabase> {
     if (typeof target === "string") {
       const t = uriTransport(target, options);
       this.#transport = t.transport;
-      this.auth = new AuthClient(t.http, options.realm ?? "main");
+      this.auth = new AuthClient(t.http, options.realm ?? DEFAULT_REALM);
     } else {
       this.#transport = transportFor(target, options);
-      this.auth = new AuthClient(undefined, options.realm ?? "main");
+      this.auth = new AuthClient(undefined, options.realm ?? DEFAULT_REALM);
     }
   }
 

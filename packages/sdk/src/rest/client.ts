@@ -10,6 +10,7 @@ import {
   rolledBack,
   type Call,
   type DeleteParams,
+  type FetchFn,
   type Id,
   type InsertParams,
   type RpcError,
@@ -21,8 +22,6 @@ import {
 } from "../protocol";
 import type { Result } from "../types";
 import { BATCH, encodeOrder, encodePrefer, encodeSelect, encodeWhere, KEYS, rangeCount, RPC, splitBatchError, type BatchError } from "./wire";
-
-type FetchFn = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
 export function failed(error: RpcError): Result<never> {
   return { data: null, error, count: null };

@@ -10,7 +10,7 @@ import type { Tables } from "./mailbox.gen";
 const fn = createFn<Tables>();
 
 // Email Service accepts 50 recipients at most, in to, cc and bcc together.
-export const MAX_RECIPIENTS = 50;
+const MAX_RECIPIENTS = 50;
 
 // A References header keeps the last 20 Message-IDs of the thread.
 const MAX_REFERENCES = 20;

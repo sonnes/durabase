@@ -21,14 +21,14 @@
 
 import { z } from "zod";
 import { methodNotAllowed, withCookies } from "../http";
+import type { FetchFn } from "../protocol";
 import type { AuthDO } from "./auth";
 import type { GrantKind, User } from "./functions";
 import { ID_TOKEN_SECONDS, OIDC_METADATA, signIdToken, signingKey } from "./oidc";
-import { authenticate, fromPage } from "./session";
+import { authenticate, fromPage, isLoopbackHost } from "./session";
 import { sendCode, verifyCode } from "./signin";
 import { randomToken, signAccess, signRefresh, verifyRefresh } from "./tokens";
 
-export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 interface OAuthOptions {
   // The path of the MCP endpoint, such as /mcp.
@@ -68,6 +68,12 @@ const DOC_DEFAULT_AGE = 5 * 60;
 const MAX_FORM = 8 * 1024;
 const MAX_CLIENTS = 1000;
 
+// The URL of the MCP endpoint: the resource of the OAuth server and the
+// audience of its access tokens.
+export function resourceOf(origin: string, path: string): string {
+  return `${origin}${path}`;
+}
+
 // The URL of the resource metadata, for the WWW-Authenticate header of a 401.
 export function resourceMetadataUrl(origin: string, path: string): string {
   return `${origin}${RESOURCE_METADATA}${path}`;
@@ -82,7 +88,7 @@ export function isOAuthPath(pathname: string, mcpPath: string): boolean {
 
 export async function oauth(request: Request, options: OAuthOptions): Promise<Response | undefined> {
   const url = new URL(request.url);
-  const resource = `${url.origin}${options.path}`;
+  const resource = resourceOf(url.origin, options.path);
   const isResourceMetadata = url.pathname === RESOURCE_METADATA || url.pathname === `${RESOURCE_METADATA}${options.path}`;
   if (isResourceMetadata) {
     return metadata(request, {
@@ -158,8 +164,6 @@ const ClientDocument = z.object({
 // The client documents of this isolate, by URL, oldest first.
 const clients = new Map<string, { client: Client; until: number }>();
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 // The error of a client_id, or undefined if the URL can be a client_id. The
 // server fetches the URL, so the host must not be a name or an address of a
 // private network.
@@ -176,7 +180,7 @@ function clientIdError(id: string): string | undefined {
   if (u.username || u.password) return "the client_id must have no user";
   const host = u.hostname;
   const isAddress = /^\d+(\.\d+){3}$/.test(host) || host.startsWith("[");
-  if (isAddress || LOOPBACK.has(host) || !host.includes(".")) return "the host of the client_id must be a public name";
+  if (isAddress || isLoopbackHost(host) || !host.includes(".")) return "the host of the client_id must be a public name";
   return undefined;
 }
 
@@ -232,7 +236,7 @@ function parseUrl(value: string): URL | undefined {
 }
 
 function isLoopback(u: URL): boolean {
-  return u.protocol === "http:" && LOOPBACK.has(u.hostname);
+  return u.protocol === "http:" && isLoopbackHost(u.hostname);
 }
 
 // A redirect_uri must be in the client document. A redirect to this computer
@@ -434,7 +438,7 @@ async function token(request: Request, ctx: Context): Promise<Response> {
     switch (r.kind) {
       case "id":
         return issueIdToken(ctx, r.user, clientId, r.scope, r.nonce);
-      case "session":
+      case "access":
         return issue(ctx, r.user, r.sid, r.counter, r.client_name);
     }
   }

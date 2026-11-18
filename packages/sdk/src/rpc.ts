@@ -2,7 +2,7 @@
 // runs in one SQLite transaction. If a call in a batch fails, SQLite rolls
 // back the full batch.
 
-import { z } from "zod";
+import type { z } from "zod";
 import type { Auth } from "./caller";
 import { isFunction, TxQuery, type DurabaseFunction, type Tx } from "./fn";
 import {
@@ -10,6 +10,8 @@ import {
   DurabaseError,
   ErrorCode,
   FUNCTION_PREFIX,
+  inputJsonSchema,
+  invalidParams,
   RpcRequest,
   rolledBack,
   type Call,
@@ -49,7 +51,7 @@ export function collectFunctions(module: Record<string, unknown> | undefined): M
 
 // The service role gets the message of each error. A caller over HTTP gets
 // a fixed message for an internal error.
-export function toRpcError(error: unknown, auth: Auth): RpcError {
+function toRpcError(error: unknown, auth: Auth): RpcError {
   const e = error instanceof DurabaseError ? error.toJSON() : { code: ErrorCode.InternalError, message: error instanceof Error ? error.message : String(error) };
   return auth.role === "service" ? e : callerError(e);
 }
@@ -188,23 +190,11 @@ function dispatch(ctx: Context, call: Call): unknown {
   return result;
 }
 
-// The arguments of a function with a zod schema. A mismatch is InvalidParams,
-// with the path and the message of each issue.
+// The arguments of a function with a zod schema. A mismatch is InvalidParams.
 function parseArgs(schema: z.ZodType, params: unknown): unknown {
   const r = schema.safeParse(params ?? {});
   if (r.success) return r.data;
-  throw new DurabaseError(ErrorCode.InvalidParams, issuesMessage(r.error), {
-    issues: r.error.issues.map((i) => ({ path: i.path.map(String), message: i.message })),
-  });
-}
-
-// The path and the message of each issue, such as "table: Invalid input".
-export function issuesMessage(error: z.ZodError): string {
-  return error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message)).join("; ");
-}
-
-export function inputJsonSchema(schema: z.ZodType): Record<string, unknown> {
-  return z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+  throw invalidParams(r.error);
 }
 
 // The name, the access and the JSON Schema of the arguments of each function.

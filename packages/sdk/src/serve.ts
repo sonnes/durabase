@@ -20,7 +20,7 @@
 import { appEnv, type AppEnv } from "./app";
 import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
-import { AUTH_ROUTES, authPath, isAuthRoute } from "./auth/routes";
+import { AUTH_ROUTES, authPath, CALLBACK, isAuthRoute } from "./auth/routes";
 import { authenticate, clearCookies, readNonce, sameOrigin, type Session } from "./auth/session";
 import { sendCode, signedInCookies, verifyCode } from "./auth/signin";
 import { createListed } from "./create";
@@ -29,7 +29,7 @@ import type { FilesBindings } from "./files/ops";
 import { serveFiles } from "./files/serve";
 import { DEFAULT_LIMIT, limitRequest, type Limiter } from "./limit";
 import { MAX_BODY, readOptionalJson, restError, withCookies } from "./http";
-import { ErrorCode, type RpcError, type RpcResponse } from "./protocol";
+import { ErrorCode, isRecord, type RpcError, type RpcResponse } from "./protocol";
 import { parseRest, restResponse } from "./rest/server";
 import { BINDINGS, parseRoute, type Address } from "./uri";
 
@@ -129,7 +129,7 @@ async function serveAuth(
   if (route.authority !== realm) return restError({ code: ErrorCode.InvalidRequest, message: `unknown realm: ${route.authority}` }, 404);
   if (!secret) return restError(app.missingSecret);
 
-  if (route.path.length === 1 && route.path[0] === "callback" && request.method === "GET") {
+  if (route.path.length === 1 && route.path[0] === CALLBACK && request.method === "GET") {
     return callback(request, secret, authDO);
   }
   const name = route.path.length === 1 ? route.path[0] : "";
@@ -145,9 +145,8 @@ async function serveAuth(
   const read = method === "POST" ? await readOptionalJson(request, maxBody) : { ok: true as const, value: undefined };
   if (!read.ok) return restError(read.error, read.status);
   if (read.value !== undefined) {
-    const isObject = typeof read.value === "object" && read.value !== null && !Array.isArray(read.value);
-    if (!isObject) return restError({ code: ErrorCode.InvalidParams, message: "the body must be one JSON object" });
-    params = read.value as Record<string, unknown>;
+    if (!isRecord(read.value)) return restError({ code: ErrorCode.InvalidParams, message: "the body must be one JSON object" });
+    params = read.value;
   }
   const auth = authDO();
   const answer = (result: unknown, cookies: string[] = []) => withCookies(result === undefined ? new Response(null, { status: 204 }) : Response.json(result), cookies);

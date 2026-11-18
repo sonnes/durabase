@@ -10,7 +10,7 @@ import type { AuthDO } from "./auth";
 import { CODE_MINUTES, type User } from "./functions";
 import { ACCESS_SECONDS, REFRESH_SECONDS, signAccess, signRefresh, verifyAccess, verifyRefresh } from "./tokens";
 
-export const ACCESS_COOKIE = "__Host-durabase-access";
+const ACCESS_COOKIE = "__Host-durabase-access";
 export const REFRESH_COOKIE = "__Host-durabase-refresh";
 
 // The nonce of a sign-in. It stops login CSRF through the link of the email:
@@ -24,7 +24,7 @@ export const REFRESH_COOKIE = "__Host-durabase-refresh";
 // it. Script cannot read the cookie, and the __Host- prefix stops a write
 // from a subdomain. The 6-digit code has no nonce: a person types it into the
 // page that asked for it, also on another device.
-export const SIGNIN_COOKIE = "__Host-durabase-signin";
+const SIGNIN_COOKIE = "__Host-durabase-signin";
 const NONCE = /^[A-Za-z0-9_-]{43}$/;
 
 export interface Session {
@@ -39,11 +39,17 @@ function cookie(name: string, value: string, maxAge: number): string {
   return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+// True if the host name is this computer.
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK.has(host);
+}
+
 // A browser keeps a Secure cookie of http://localhost, but not of another
 // http site. On a local site, the Auth DO also logs the sign-in code.
 export function isLocalOrigin(origin: string): boolean {
-  const host = new URL(origin).hostname;
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  return isLoopbackHost(new URL(origin).hostname);
 }
 
 export function signInCookie(nonce: string): string {
@@ -70,7 +76,7 @@ export async function sessionCookies(secret: string, user: User, sid: string, co
   ];
 }
 
-export function readCookies(request: Request): Map<string, string> {
+function readCookies(request: Request): Map<string, string> {
   const out = new Map<string, string>();
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const i = part.indexOf("=");

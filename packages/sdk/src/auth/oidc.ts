@@ -14,7 +14,7 @@
 // and a client reads it one time, so no old key needs to stay.
 
 import type { User } from "./functions";
-import { base64url } from "./tokens";
+import { base64url, sha256url } from "./tokens";
 
 export const DEFAULT_OIDC_KEY = "OIDC_SIGNING_KEY";
 export const ID_TOKEN_SECONDS = 5 * 60;
@@ -65,7 +65,7 @@ async function importKey(value: string, binding: string): Promise<SigningKey> {
   );
   // The kid is the JWK thumbprint (RFC 7638), if the JWK has no kid.
   const thumbprint = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
-  const kid = jwk.kid ?? base64url(await crypto.subtle.digest("SHA-256", encoder.encode(thumbprint)));
+  const kid = jwk.kid ?? (await sha256url(thumbprint));
   return {
     kid,
     privateKey,

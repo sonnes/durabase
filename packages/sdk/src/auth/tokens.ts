@@ -67,9 +67,14 @@ async function sha256(value: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 }
 
+// The SHA-256 of the text, in base64url.
+export async function sha256url(text: string): Promise<string> {
+  return base64url(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
+}
+
 // The S256 challenge of a PKCE verifier (RFC 7636).
-export async function pkceChallenge(verifier: string): Promise<string> {
-  return base64url(await crypto.subtle.digest("SHA-256", encoder.encode(verifier)));
+export function pkceChallenge(verifier: string): Promise<string> {
+  return sha256url(verifier);
 }
 
 export function randomToken(): string {
@@ -98,7 +103,7 @@ export async function codeHash(secret: string, email: string, code: string): Pro
   return sign(secret, `code.${email}.${code}`);
 }
 
-export interface AccessClaims {
+interface AccessClaims {
   sub: string;
   email: string;
   role: "authenticated";
@@ -160,9 +165,8 @@ interface AccessCaller {
 export async function verifyAccess(
   secret: string,
   token: string,
-  opts: { aud?: string; now?: number } = {},
+  opts: { aud?: string } = {},
 ): Promise<AccessCaller | undefined> {
-  const now = opts.now ?? Date.now();
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== JWT_HEADER) return undefined;
   if (!(await verify(secret, `${parts[0]}.${parts[1]}`, parts[2]))) return undefined;
@@ -172,7 +176,7 @@ export async function verifyAccess(
   } catch {
     return undefined;
   }
-  if (claims.role !== "authenticated" || typeof claims.exp !== "number" || claims.exp * 1000 <= now) return undefined;
+  if (claims.role !== "authenticated" || typeof claims.exp !== "number" || claims.exp * 1000 <= Date.now()) return undefined;
   if (claims.aud !== opts.aud) return undefined;
   const caller: AccessCaller = {
     auth: { role: "authenticated", sub: claims.sub, email: claims.email, groups: claims.groups ?? [] },

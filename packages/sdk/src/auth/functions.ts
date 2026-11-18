@@ -15,15 +15,15 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export const CODE_MINUTES = 10;
-export const CODES_PER_HOUR = 5;
+const CODES_PER_HOUR = 5;
 export const TRIES_PER_CODE = 5;
 // One code has 1,000,000 values. This limit stops a search for the code of
 // an address.
 export const WRONG_CODES_PER_DAY = 20;
-export const SESSION_DAYS = 30;
+const SESSION_DAYS = 30;
 // A refresh token one step old still works for this time. Two tabs can
 // refresh at the same time, or a response can get lost.
-export const REUSE_MS = 60_000;
+const REUSE_MS = 60_000;
 
 export interface User {
   id: string;
@@ -38,7 +38,7 @@ export type Refreshed = { ok: true; user: User; sid: string; counter: number; cl
 export type GrantKind = "access" | "id";
 
 export type Exchanged =
-  | { ok: true; kind: "session"; user: User; sid: string; counter: number; client_name: string }
+  | { ok: true; kind: "access"; user: User; sid: string; counter: number; client_name: string }
   | { ok: true; kind: "id"; user: User; scope: string; nonce: string | null }
   | { ok: false; reason: string };
 
@@ -234,7 +234,7 @@ export const oauth_exchange = fn(ExchangeInput, (tx, a): Exchanged => {
       client_name: code.client_name,
     })
     .run();
-  return { ok: true, kind: "session", user: toUser(user), sid, counter: 0, client_name: code.client_name };
+  return { ok: true, kind: "access", user: toUser(user), sid, counter: 0, client_name: code.client_name };
 });
 
 const SignOutInput = z.object({ sid: z.string() });

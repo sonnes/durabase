@@ -16,13 +16,13 @@
 //   resources/read             a URI as JSON
 
 import { adminOf } from "./admin/admins";
-import { ACTIONS, adminContext, callAction, findAction, inputSchema, runAction, uriAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
+import { ACTIONS, adminContext, callAction, findAction, runAction, uriAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
 import { appEnv, type AppEnv } from "./app";
-import { isOAuthPath, oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
+import { isOAuthPath, oauth, resourceMetadataUrl, resourceOf } from "./auth/oauth";
 import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
 import { MAX_BODY, methodNotAllowed, readJson } from "./http";
-import { ErrorCode, type Id, type RpcError } from "./protocol";
+import { ErrorCode, inputJsonSchema, isRecord, type FetchFn, type Id, type RpcError } from "./protocol";
 
 export const MCP_VERSION = "2026-07-28";
 
@@ -124,7 +124,7 @@ async function authorize(
   path: string,
   options: McpOptions,
 ): Promise<{ email: string; client?: string } | Response> {
-  const resource = `${origin}${path}`;
+  const resource = resourceOf(origin, path);
   const challenge = { "www-authenticate": `Bearer resource_metadata="${resourceMetadataUrl(origin, path)}"` };
   const secret = app.secret;
   if (!secret) return rpcError(null, app.missingSecret, 500);
@@ -143,11 +143,11 @@ async function authorize(
 }
 
 function parseRequest(body: unknown): { request: Request_ } | { error: RpcError } {
-  const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
+  const isObject = isRecord(body);
   const b = (isObject ? body : {}) as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
   const isRequest = isObject && b.jsonrpc === "2.0" && typeof b.method === "string";
   if (!isRequest) return { error: { code: ErrorCode.InvalidRequest, message: "the body must be one JSON-RPC 2.0 request" } };
-  const params = typeof b.params === "object" && b.params !== null && !Array.isArray(b.params) ? (b.params as Record<string, unknown>) : {};
+  const params = isRecord(b.params) ? b.params : {};
   const id = b.id as Id | undefined;
   return { request: { id, method: b.method as string, params } };
 }
@@ -252,7 +252,7 @@ function toolOf(a: Action) {
     if (a.hints.idempotent) annotations.idempotentHint = true;
   }
   annotations.openWorldHint = false;
-  return { name: a.name, description: a.description, inputSchema: inputSchema(a), annotations };
+  return { name: a.name, description: a.description, inputSchema: inputJsonSchema(a.input), annotations };
 }
 
 // The result of tools/call. A failed action is a result with isError, so the
@@ -262,8 +262,7 @@ function callResult(answer: Answer) {
     return { content: [{ type: "text", text: answer.error.message }], structuredContent: { error: answer.error }, isError: true };
   }
   const value = answer.result ?? null;
-  const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
-  const structured = isObject ? value : { result: value };
+  const structured = isRecord(value) ? value : { result: value };
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], structuredContent: structured };
 }
 

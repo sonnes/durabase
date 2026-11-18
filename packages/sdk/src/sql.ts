@@ -7,6 +7,7 @@ import {
   DurabaseError,
   ErrorCode,
   InsertParams,
+  invalidParams,
   SelectParams,
   UpdateParams,
   type RowsResult,
@@ -312,12 +313,6 @@ function lookup(row: Record<string, unknown>, column: string): unknown {
 
 function parse<S extends z.ZodType>(schema: S, raw: unknown): z.infer<S> {
   const r = schema.safeParse(raw);
-  if (!r.success) {
-    const issue = r.error.issues[0];
-    const path = issue.path.map(String).join(".");
-    throw new DurabaseError(ErrorCode.InvalidParams, path ? `${path}: ${issue.message}` : issue.message, {
-      issues: r.error.issues.map((i) => ({ path: i.path.map(String), message: i.message })),
-    });
-  }
+  if (!r.success) throw invalidParams(r.error);
   return r.data;
 }

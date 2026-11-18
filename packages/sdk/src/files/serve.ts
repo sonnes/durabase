@@ -15,7 +15,7 @@ import { verifyFile } from "../auth/tokens";
 import { restError, withCookies } from "../http";
 import { callerError, ErrorCode, type RpcError } from "../protocol";
 import type { Address } from "../uri";
-import { filesEnv, head, isPublic, list, notFound, r2Key, remove, upload, type FilesBindings, type FilesEnv } from "./ops";
+import { filesEnv, head, isPublic, list, notFound, r2Key, remove, signedFile, upload, type FilesBindings, type FilesEnv } from "./ops";
 
 // A file can hold HTML or SVG from a user. These headers stop it from
 // running script on the site.
@@ -60,7 +60,7 @@ async function download(
   const sig = url.searchParams.get("sig");
 
   if (version && exp && sig) {
-    const valid = secret !== undefined && (await verifyFile(secret, `${bucket}/${name}/${version}`, Number(exp), sig));
+    const valid = secret !== undefined && (await verifyFile(secret, signedFile(bucket, name, version), Number(exp), sig));
     if (!valid) return restError({ code: ErrorCode.Forbidden, message: "the link is not valid or expired" });
     return respond(request, bucket, name, await fe.bucket.get(r2Key(bucket, name, version)), "private, max-age=60");
   }
