@@ -37,13 +37,13 @@ export async function serveFiles(
   const name = route.path.join("/");
 
   if (name === "") {
-    if (request.method !== "GET") return restError({ code: ErrorCode.InvalidRequest, message: `use GET /files/${bucket} to list the files` }, 405);
+    if (request.method !== "GET") return restError({ code: ErrorCode.InvalidRequest, message: `use GET /files/${bucket} to list the files` }, 405, { allow: "GET" });
     return listFiles(request, fe, bucket, session);
   }
   if (request.method === "GET" || request.method === "HEAD") return download(request, fe, bucket, name, secret, session);
   if (request.method === "PUT") return put(request, fe, bucket, name, session);
   if (request.method === "DELETE") return removeFile(fe, bucket, name, session);
-  return restError({ code: ErrorCode.InvalidRequest, message: "use GET, PUT or DELETE" }, 405);
+  return restError({ code: ErrorCode.InvalidRequest, message: "use GET, PUT or DELETE" }, 405, { allow: "GET, HEAD, PUT, DELETE" });
 }
 
 async function download(
@@ -73,7 +73,7 @@ async function download(
 
   const s = await session();
   const row = await head(fe, s.auth, { bucket, name });
-  if (!row.ok) return restError(callerError(row.error));
+  if (!row.ok) return withCookies(restError(callerError(row.error)), s.cookies);
   if (!row.value || (version && version !== row.value.version)) return withCookies(restError(notFound(bucket, name)), s.cookies);
   const object = await fe.bucket.get(r2Key(bucket, name, row.value.version));
   // A shared cache keeps a public answer for each visitor. An answer with the

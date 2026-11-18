@@ -23,7 +23,7 @@ import { appEnv } from "../app";
 import { AUTH_ROUTES, authPath, type AuthRoute } from "../auth/routes";
 import { authenticate } from "../auth/session";
 import { createListed } from "../create";
-import { MAX_BODY, readJson, withCookies } from "../http";
+import { MAX_BODY, methodNotAllowed, readJson, withCookies } from "../http";
 import { ErrorCode, type RpcError } from "../protocol";
 import { page, type AuthUrls } from "./page";
 
@@ -51,7 +51,7 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   const app = appEnv(env, options);
   const realm = app.realm;
   if (rest === "" || rest === "/") {
-    if (request.method !== "GET") return new Response("use GET", { status: 405 });
+    if (request.method !== "GET") return methodNotAllowed("GET");
     const auth = Object.fromEntries(
       Object.entries(AUTH_ROUTES).map(([route, method]) => [route, { method, url: authPath(realm, route as AuthRoute) }]),
     ) as AuthUrls;
@@ -65,7 +65,7 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
     });
   }
   if (rest !== "/rpc") return new Response("not found", { status: 404 });
-  if (request.method !== "POST") return failed({ code: ErrorCode.InvalidRequest, message: "use POST" }, 405);
+  if (request.method !== "POST") return failed({ code: ErrorCode.InvalidRequest, message: "use POST" }, 405, { allow: "POST" });
 
   const { secret, authDO } = app;
   if (!secret) return failed(app.missingSecret, 500);
@@ -111,6 +111,6 @@ async function me(ctx: AdminContext, grant: boolean, id: string, groups: readonl
   return { result: { email: ctx.actor, ...lists } };
 }
 
-function failed(error: RpcError, status: number): Response {
-  return Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
+function failed(error: RpcError, status: number, headers: Record<string, string> = {}): Response {
+  return Response.json({ error }, { status, headers: { "cache-control": "no-store", ...headers } });
 }

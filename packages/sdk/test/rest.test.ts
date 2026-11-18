@@ -120,12 +120,14 @@ describe("parseRest", () => {
     { name: "an insert of no object", method: "POST", path: ["orders"], body: "x", status: 400, code: -32602, message: "the body must be a row or a list of rows" },
     { name: "an update of no object", method: "PATCH", path: ["orders"], query: "id=eq.o", body: [], status: 400, code: -32602, message: "the body must be one object of columns" },
     { name: "a batch that is not a list", method: "POST", path: ["batch"], body: {}, status: 400, code: -32602, message: "the body must be a list of calls" },
-    { name: "a GET of a function", method: "GET", path: ["rpc", "whoami"], status: 405, code: -32600, message: "use POST for /rpc/whoami" },
-    { name: "a PUT", method: "PUT", path: ["orders"], status: 405, code: -32600, message: "use GET, POST, PATCH or DELETE" },
+    { name: "a GET of a function", method: "GET", path: ["rpc", "whoami"], status: 405, code: -32600, message: "use POST for /rpc/whoami", allow: "POST" },
+    { name: "a GET of a batch", method: "GET", path: ["batch"], status: 405, code: -32600, message: "use POST for /batch", allow: "POST" },
+    { name: "a PUT", method: "PUT", path: ["orders"], status: 405, code: -32600, message: "use GET, POST, PATCH or DELETE", allow: "GET, HEAD, POST, PATCH, DELETE" },
     { name: "a deep path", method: "GET", path: ["orders", "LP-1"], status: 404, code: -32600, message: "no route /orders/LP-1" },
-  ])("refuses $name", ({ method, path, query, body, status, code, message }) => {
+  ])("refuses $name", ({ method, path, query, body, status, code, message, allow }) => {
     const r = parse(method, path, query, body);
     expect(r).toMatchObject({ ok: false, status, error: { code, message } });
+    expect(!r.ok && r.allow).toBe(allow ?? undefined);
   });
 });
 
@@ -147,6 +149,14 @@ describe("REST over HTTP", () => {
       });
     return { name, call };
   }
+
+  it("sends the methods of the route in Allow with a 405", async () => {
+    const { call } = await shop();
+    const res = await call("/orders", { method: "PUT" });
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("GET, HEAD, POST, PATCH, DELETE");
+    expect(await res.json()).toEqual({ code: -32600, message: "use GET, POST, PATCH or DELETE" });
+  });
 
   it("selects the rows of the policy, with filters, order and a range", async () => {
     const { call } = await shop();

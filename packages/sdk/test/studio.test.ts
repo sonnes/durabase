@@ -35,6 +35,16 @@ describe("the studio page", () => {
     expect(await res.text()).toContain("<title>Durabase Studio</title>");
   });
 
+  it("sends the method of each route in Allow with a 405", async () => {
+    const page = await SELF.fetch(`${ORIGIN}/_durabase`, { method: "POST" });
+    expect(page.status).toBe(405);
+    expect(page.headers.get("allow")).toBe("GET");
+    const rpc = await SELF.fetch(`${ORIGIN}/_durabase/rpc`);
+    expect(rpc.status).toBe(405);
+    expect(rpc.headers.get("allow")).toBe("POST");
+    expect(await rpc.json()).toEqual({ error: { code: -32600, message: "use POST" } });
+  });
+
   it("signs an admin in and out through the auth routes of its config", async () => {
     const html = await (await SELF.fetch(`${ORIGIN}/_durabase`)).text();
     const json = /<script id="config" type="application\/json">(.*?)<\/script>/s.exec(html)?.[1] ?? "{}";

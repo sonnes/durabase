@@ -130,6 +130,13 @@ describe("sign-in with a code", () => {
     const { res } = await authCall("otp", { email: freshEmail() }, { origin: "https://evil.example" });
     expect(res.status).toBe(403);
   });
+
+  it("sends the method of the route in Allow with a 405", async () => {
+    const res = await SELF.fetch(`${ORIGIN}${authPath("main", "otp")}`, { headers: { origin: ORIGIN } });
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("POST");
+    expect(await res.json()).toEqual({ code: -32600, message: "use POST for /auth/main/otp" });
+  });
 });
 
 describe("sign-in with the link", () => {

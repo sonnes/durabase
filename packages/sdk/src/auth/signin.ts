@@ -46,8 +46,13 @@ export async function verifyCode(
 ): Promise<{ user: User; cookies: string[] } | { error: RpcError }> {
   const r = await auth.verifyCode(email, code);
   if (!r.ok) return { error: { code: ErrorCode.Forbidden, message: VERIFY_ERRORS[r.reason], data: { reason: r.reason } } };
-  const cookies = [...(await sessionCookies(secret, r.user, r.sid, r.counter)), clearSignInCookie()];
-  return { user: r.user, cookies };
+  return { user: r.user, cookies: await signedInCookies(secret, r) };
+}
+
+// The cookies of a new session. They also remove the nonce cookie of the
+// browser.
+export async function signedInCookies(secret: string, verified: { user: User; sid: string; counter: number }): Promise<string[]> {
+  return [...(await sessionCookies(secret, verified.user, verified.sid, verified.counter)), clearSignInCookie()];
 }
 
 // The Auth DO refuses an address or a rate with these codes. Each other

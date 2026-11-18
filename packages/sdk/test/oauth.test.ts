@@ -261,6 +261,12 @@ describe("the consent page", () => {
 });
 
 describe("the token endpoint", () => {
+  it("sends the method of the route in Allow with a 405", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/oauth/token`);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("POST");
+  });
+
   it("gives an access token and a refresh token for a code", async () => {
     const { code, verifier } = await allow();
     const { res, body } = await exchange(code, verifier);

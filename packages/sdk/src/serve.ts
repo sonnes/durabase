@@ -21,8 +21,8 @@ import { appEnv, type AppEnv } from "./app";
 import type { AuthDO } from "./auth/auth";
 import type { Verified } from "./auth/functions";
 import { AUTH_ROUTES, authPath, isAuthRoute } from "./auth/routes";
-import { authenticate, clearCookies, clearSignInCookie, readNonce, sameOrigin, sessionCookies, type Session } from "./auth/session";
-import { sendCode, verifyCode } from "./auth/signin";
+import { authenticate, clearCookies, readNonce, sameOrigin, type Session } from "./auth/session";
+import { sendCode, signedInCookies, verifyCode } from "./auth/signin";
 import { createListed } from "./create";
 import type { DatabaseRpc } from "./database";
 import type { FilesBindings } from "./files/ops";
@@ -78,7 +78,7 @@ export async function serve(request: Request, env: unknown, options: ServeOption
     case "db": {
       if (route.path.length === 0) {
         const message = "use a REST route, such as GET /db/<name>/<table> or POST /db/<name>/rpc/<function>";
-        return restError({ code: ErrorCode.MethodNotFound, message }, 404);
+        return restError({ code: ErrorCode.MethodNotFound, message });
       }
       return serveRest(request, app, route, options, maxBody, () => authenticate(request, secret, authDO));
     }
@@ -108,7 +108,7 @@ async function serveRest(
     body,
     prefer: request.headers.get("prefer"),
   });
-  if (!parsed.ok) return restError(parsed.error, parsed.status);
+  if (!parsed.ok) return restError(parsed.error, parsed.status, parsed.allow ? { allow: parsed.allow } : undefined);
 
   const s = await session();
   const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
@@ -127,7 +127,7 @@ async function serveAuth(
 ): Promise<Response | undefined> {
   const { realm, secret, authDO } = app;
   if (route.authority !== realm) return restError({ code: ErrorCode.InvalidRequest, message: `unknown realm: ${route.authority}` }, 404);
-  if (!secret) return restError(app.missingSecret, 500);
+  if (!secret) return restError(app.missingSecret);
 
   if (route.path.length === 1 && route.path[0] === "callback" && request.method === "GET") {
     return callback(request, secret, authDO);
@@ -135,18 +135,18 @@ async function serveAuth(
   const name = route.path.length === 1 ? route.path[0] : "";
   if (!isAuthRoute(name)) {
     const message = `no route ${new URL(request.url).pathname}. Use ${Object.keys(AUTH_ROUTES).join(", ")}.`;
-    return restError({ code: ErrorCode.MethodNotFound, message }, 404);
+    return restError({ code: ErrorCode.MethodNotFound, message });
   }
   const method = AUTH_ROUTES[name];
-  if (request.method !== method) return restError({ code: ErrorCode.InvalidRequest, message: `use ${method} for ${authPath(realm, name)}` }, 405);
-  if (!sameOrigin(request)) return restError({ code: ErrorCode.Forbidden, message: "the request must come from a page of this site" }, 403);
+  if (request.method !== method) return restError({ code: ErrorCode.InvalidRequest, message: `use ${method} for ${authPath(realm, name)}` }, 405, { allow: method });
+  if (!sameOrigin(request)) return restError({ code: ErrorCode.Forbidden, message: "the request must come from a page of this site" });
 
   let params: Record<string, unknown> = {};
   const read = method === "POST" ? await readOptionalJson(request, maxBody) : { ok: true as const, value: undefined };
   if (!read.ok) return restError(read.error, read.status);
   if (read.value !== undefined) {
     const isObject = typeof read.value === "object" && read.value !== null && !Array.isArray(read.value);
-    if (!isObject) return restError({ code: ErrorCode.InvalidParams, message: "the body must be one JSON object" }, 400);
+    if (!isObject) return restError({ code: ErrorCode.InvalidParams, message: "the body must be one JSON object" });
     params = read.value as Record<string, unknown>;
   }
   const auth = authDO();
@@ -202,7 +202,7 @@ async function callback(request: Request, secret: string, authDO: () => DurableO
     to.searchParams.set("auth_error", r.reason);
     return redirect(to.pathname + to.search + to.hash, []);
   }
-  return redirect(next, [...(await sessionCookies(secret, r.user, r.sid, r.counter)), clearSignInCookie()]);
+  return redirect(next, await signedInCookies(secret, r));
 }
 
 // The path, the query and the hash of next, if next is a URL of this site.

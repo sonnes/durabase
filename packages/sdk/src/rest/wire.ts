@@ -43,7 +43,7 @@ const OPS: readonly string[] = Op.options;
 const REPRESENTATION = "return=representation";
 const IGNORE_DUPLICATES = "resolution=ignore-duplicates";
 
-const invalid = (message: string) => new DurabaseError(ErrorCode.InvalidParams, message);
+export const invalid = (message: string) => new DurabaseError(ErrorCode.InvalidParams, message);
 
 type Order = NonNullable<SelectParams["order"]>;
 

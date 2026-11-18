@@ -1,7 +1,7 @@
 // The server side of the REST grammar of wire.ts. Each request becomes one
 // call, or one batch, of the Database DO. The DO keeps its call format.
 
-import { restError, statusOf } from "../http";
+import { restError } from "../http";
 import {
   DurabaseError,
   ErrorCode,
@@ -15,9 +15,8 @@ import {
   type SelectParams,
   type UpdateParams,
 } from "../protocol";
-import { BATCH, batchError, decodeCount, decodeFilter, decodeOrder, decodePrefer, decodeSelect, isReserved, KEYS, RPC, selectRange, writeRange } from "./wire";
+import { BATCH, batchError, decodeCount, decodeFilter, decodeOrder, decodePrefer, decodeSelect, invalid, isReserved, KEYS, RPC, selectRange, writeRange } from "./wire";
 
-// The largest batch, in calls.
 const MAX_BATCH = 100;
 
 type RestKind = "select" | "insert" | "update" | "delete" | "fn" | "batch";
@@ -34,26 +33,27 @@ interface RestInput {
 
 type RestRequest =
   | { ok: true; kind: RestKind; calls: Call[]; representation?: boolean }
-  | { ok: false; status: number; error: RpcError };
+  | { ok: false; status: number; error: RpcError; allow?: string };
 
-// A 404 or a 405. A bad request is a DurabaseError with InvalidParams.
+// A 404 or a 405. A 405 has the methods of the route in allow. A bad
+// request is a DurabaseError with InvalidParams.
 class RouteError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly allow?: string,
   ) {
     super(message);
   }
 }
-
-const invalid = (message: string) => new DurabaseError(ErrorCode.InvalidParams, message);
 
 export function parseRest(input: RestInput): RestRequest {
   try {
     return parse(input);
   } catch (error) {
     if (error instanceof RouteError) {
-      return { ok: false, status: error.status, error: { code: ErrorCode.InvalidRequest, message: error.message } };
+      const failure = { ok: false as const, status: error.status, error: { code: ErrorCode.InvalidRequest, message: error.message } };
+      return error.allow ? { ...failure, allow: error.allow } : failure;
     }
     if (error instanceof DurabaseError) return { ok: false, status: 400, error: error.toJSON() };
     throw error;
@@ -64,12 +64,12 @@ function parse(input: RestInput): RestRequest {
   const { method, path } = input;
 
   if (path.length === 2 && path[0] === RPC) {
-    if (method !== "POST") throw new RouteError(405, `use POST for /${RPC}/${path[1]}`);
+    if (method !== "POST") throw new RouteError(405, `use POST for /${RPC}/${path[1]}`, "POST");
     const call: Call = { method: `${FUNCTION_PREFIX}${path[1]}`, params: input.body ?? {} };
     return { ok: true, kind: "fn", calls: [call] };
   }
   if (path.length === 1 && path[0] === BATCH) {
-    if (method !== "POST") throw new RouteError(405, `use POST for /${BATCH}`);
+    if (method !== "POST") throw new RouteError(405, `use POST for /${BATCH}`, "POST");
     return { ok: true, kind: "batch", calls: batchCalls(input.body) };
   }
   if (path.length !== 1) throw new RouteError(404, `no route /${path.join("/")}`);
@@ -113,7 +113,7 @@ function parse(input: RestInput): RestRequest {
       return { ok: true, kind: "delete", calls: [{ method: "delete", params }], representation: prefer.representation };
     }
   }
-  throw new RouteError(405, "use GET, POST, PATCH or DELETE");
+  throw new RouteError(405, "use GET, POST, PATCH or DELETE", "GET, HEAD, POST, PATCH, DELETE");
 }
 
 function batchCalls(body: unknown): Call[] {
@@ -154,7 +154,7 @@ export function restResponse(request: Extract<RestRequest, { ok: true }>, answer
   if (failedAt >= 0) {
     const error = (answers[failedAt] as { error: RpcError }).error;
     const body = request.kind === "batch" ? batchError(error, failedAt) : error;
-    return restError(body, statusOf(error));
+    return restError(body);
   }
   const results = answers.map((a) => (a as { result: unknown }).result);
   if (request.kind === "batch") return Response.json(results);

@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createClient } from "../src";
 import { signAccess } from "../src/auth/tokens";
+import { browserUser } from "./helpers";
 
 // The buckets and the policies come from test/worker.ts and
 // test/durabase/policies.yaml:
@@ -187,9 +188,26 @@ describe("downloads", () => {
     const buyer = await list("printables", { prefix: name }, { authorization: await bearer("asha", ["buyer"]) });
     expect(buyer.result).toHaveLength(1);
   });
+  it("keeps the new cookies of a refreshed session on an error", async () => {
+    const { cookie } = await browserUser();
+    const refreshOnly = cookie.split("; ").filter((c) => c.startsWith("__Host-durabase-refresh="))[0];
+    const res = await SELF.fetch(`${ORIGIN}/files/nobucket/a.txt`, { headers: { cookie: refreshOnly } });
+    expect(res.ok).toBe(false);
+    expect(res.headers.getSetCookie()).toHaveLength(2);
+  });
 });
 
 describe("a list over HTTP", () => {
+  it("sends the methods of the route in Allow with a 405", async () => {
+    const bucket = await SELF.fetch(`${ORIGIN}/files/media`, { method: "POST" });
+    expect(bucket.status).toBe(405);
+    expect(bucket.headers.get("allow")).toBe("GET");
+    const file = await SELF.fetch(`${ORIGIN}/files/media/${freshName()}`, { method: "PATCH" });
+    expect(file.status).toBe(405);
+    expect(file.headers.get("allow")).toBe("GET, HEAD, PUT, DELETE");
+    expect(await file.json()).toEqual({ code: -32600, message: "use GET, PUT or DELETE" });
+  });
+
   it("gives 1 file at least and 1000 files at most", async () => {
     const dir = `avatars/${crypto.randomUUID().slice(0, 8)}`;
     await media.upload(`${dir}/a.txt`, "a", { contentType: "text/plain" });
