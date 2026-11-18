@@ -7,6 +7,7 @@
 import type { AuthDO } from "./auth/auth";
 import { MIN_SECRET } from "./auth/tokens";
 import { DEFAULT_REALM, DEFAULT_SECRET } from "./names";
+import { ErrorCode, type RpcError } from "./protocol";
 import { BINDINGS } from "./uri";
 
 interface AppOptions {
@@ -24,11 +25,22 @@ export interface AppEnv {
   secret: string | undefined;
   // The binding of the secret, for the error messages.
   secretName: string;
+  // The error of a call that needs the secret when the Worker has none.
+  missingSecret: RpcError;
   realm: string;
   // The Auth DO of the realm. It throws if the Worker has no Auth binding.
   authDO(): DurableObjectStub<AuthDO>;
+  // The DO of this name in the namespace of the binding. It throws if the
+  // Worker has no such binding.
+  stub<T extends Rpc.DurableObjectBranded | undefined = undefined>(
+    binding: string,
+    name: string,
+    options?: DurableObjectNamespaceGetDurableObjectOptions,
+  ): DurableObjectStub<T>;
   // The binding of this name. It throws if the Worker has none.
   binding<T>(name: string): T;
+  // The binding of this name, or undefined if the Worker has none.
+  optionalBinding<T>(name: string): T | undefined;
   // The string binding of this name, or undefined if it is not a string.
   optionalString(name: string): string | undefined;
 }
@@ -37,10 +49,19 @@ export interface AppEnv {
 export function appEnv(env: unknown, options: AppOptions = {}): AppEnv {
   const e = env as Record<string, unknown>;
   const optionalString = (name: string) => (typeof e[name] === "string" ? (e[name] as string) : undefined);
+  const optionalBinding = <T>(name: string): T | undefined => (e[name] ? (e[name] as T) : undefined);
   const binding = <T>(name: string): T => {
-    const value = e[name];
+    const value = optionalBinding<T>(name);
     if (!value) throw new Error(`the Worker has no binding ${name}`);
-    return value as T;
+    return value;
+  };
+  const stub = <T extends Rpc.DurableObjectBranded | undefined = undefined>(
+    name: string,
+    id: string,
+    options?: DurableObjectNamespaceGetDurableObjectOptions,
+  ): DurableObjectStub<T> => {
+    const ns = binding<DurableObjectNamespace<T>>(name);
+    return ns.get(ns.idFromName(id), options);
   };
 
   const secretName = options.secret ?? DEFAULT_SECRET;
@@ -50,16 +71,15 @@ export function appEnv(env: unknown, options: AppOptions = {}): AppEnv {
   }
   const realm = options.realm ?? DEFAULT_REALM;
   const authBinding = options.bindings?.auth ?? BINDINGS.auth;
-  const authDO = () => {
-    const ns = binding<DurableObjectNamespace<AuthDO>>(authBinding);
-    return ns.get(ns.idFromName(realm));
-  };
   return {
     secret,
     secretName,
+    missingSecret: { code: ErrorCode.InternalError, message: `the Worker needs the secret ${secretName}` },
     realm,
-    authDO,
+    authDO: () => stub<AuthDO>(authBinding, realm),
+    stub,
     binding,
+    optionalBinding,
     optionalString,
   };
 }

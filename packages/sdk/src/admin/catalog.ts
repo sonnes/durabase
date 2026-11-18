@@ -41,8 +41,8 @@ export interface AdminOptions {
 
 // The caller of an action.
 export interface AdminContext {
-  // The bindings of the DOs, for create, remove and the Files DO.
-  env: Record<string, unknown>;
+  // The bindings of the DOs, for create and remove (create.ts).
+  env: object;
   app: AppEnv;
   options: AdminOptions;
   // The email of the admin, for the audit rows.
@@ -61,7 +61,7 @@ interface Caller {
 
 export function adminContext(env: unknown, app: AppEnv, options: AdminOptions, caller: Caller): AdminContext {
   return {
-    env: env as Record<string, unknown>,
+    env: env as object,
     app,
     options: {
       databases: options.databases,
@@ -129,9 +129,7 @@ function database(ctx: AdminContext, nameOrUri: string): Target {
 
 function stub(ctx: AdminContext, scheme: Exclude<Scheme, "files">, name: string): Target {
   const binding = ctx.options.bindings?.[scheme] ?? BINDINGS[scheme];
-  const ns = ctx.env[binding] as DurableObjectNamespace | undefined;
-  if (!ns) return { error: { code: ErrorCode.InternalError, message: `the Worker has no binding ${binding}` } };
-  return { stub: ns.get(ns.idFromName(name)) as unknown as DatabaseRpc };
+  return { stub: ctx.app.stub(binding, name) as unknown as DatabaseRpc };
 }
 
 function realmOf(ctx: AdminContext, realm: string | undefined): string {
@@ -172,7 +170,7 @@ async function removeUri(ctx: AdminContext, uri: string): Promise<Answer> {
 }
 
 function files(ctx: AdminContext) {
-  return filesEnv(ctx.env, ctx.options.bindings ?? {});
+  return filesEnv(ctx.app, ctx.options.bindings);
 }
 
 export const ACTIONS: readonly Action[] = [
@@ -460,7 +458,7 @@ export const ACTIONS: readonly Action[] = [
     input: z.object({}),
     hints: { readOnly: true },
     run: async (ctx) => {
-      const hasFiles = ctx.env[ctx.options.bindings?.files ?? BINDINGS.files] !== undefined;
+      const hasFiles = ctx.app.optionalBinding(ctx.options.bindings?.files ?? BINDINGS.files) !== undefined;
       if (!hasFiles) return { result: [] };
       return { result: await files(ctx).files.buckets() };
     },
@@ -482,7 +480,7 @@ export const ACTIONS: readonly Action[] = [
     hints: { readOnly: true },
     run: async (ctx, a) => {
       const secret = ctx.app.secret;
-      if (!secret) return { error: { code: ErrorCode.InternalError, message: `the Worker needs the secret ${ctx.app.secretName}` } };
+      if (!secret) return { error: ctx.app.missingSecret };
       const out = await signedUrl(files(ctx), secret, { origin: ctx.origin, bucket: a.bucket, name: a.name, expiresIn: a.expires_in });
       return out.ok ? { result: out.value } : { error: out.error };
     },

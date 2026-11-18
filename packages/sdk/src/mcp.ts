@@ -18,7 +18,6 @@
 import { adminOf } from "./admin/admins";
 import { ACTIONS, adminContext, callAction, findAction, inputSchema, runAction, uriAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
 import { appEnv, type AppEnv } from "./app";
-import type { User } from "./auth/functions";
 import { isOAuthPath, oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
 import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
@@ -57,8 +56,6 @@ const INSTRUCTIONS = [
   "Each change writes an audit row, which audit.list gives.",
 ].join(" ");
 
-type Env = Record<string, unknown>;
-
 interface Request_ {
   id?: Id;
   method: string;
@@ -70,7 +67,6 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
   const path = (options.path ?? "/mcp").replace(/\/$/, "");
   const isOurs = url.pathname === path || isOAuthPath(url.pathname, path);
   if (!isOurs) return undefined;
-  const e = env as Env;
   const app = appEnv(env, options);
   if (app.secret) {
     const oidcBinding = options.oidcKey ?? DEFAULT_OIDC_KEY;
@@ -78,7 +74,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
     const answer = await oauth(request, {
       path,
       secret: app.secret,
-      canAllow: (user) => isAdmin(e, user, options.admins),
+      canAllow: (user) => adminOf(app, user, options.admins) !== undefined,
       authDO: app.authDO,
       fetch: options.fetch,
       oidcKey: oidcValue === undefined ? undefined : { binding: oidcBinding, value: oidcValue },
@@ -94,7 +90,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
     return rpcError(null, { code: ErrorCode.InvalidRequest, message: "the Origin header is not the origin of this server" }, 403);
   }
 
-  const caller = await authorize(request, e, app, url.origin, path, options);
+  const caller = await authorize(request, app, url.origin, path, options);
   if (caller instanceof Response) return caller;
 
   const read = await readJson(request, MAX_BODY);
@@ -123,7 +119,6 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
 // or of the REST routes does not work here.
 async function authorize(
   request: Request,
-  e: Env,
   app: AppEnv,
   origin: string,
   path: string,
@@ -132,7 +127,7 @@ async function authorize(
   const resource = `${origin}${path}`;
   const challenge = { "www-authenticate": `Bearer resource_metadata="${resourceMetadataUrl(origin, path)}"` };
   const secret = app.secret;
-  if (!secret) return rpcError(null, { code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
+  if (!secret) return rpcError(null, app.missingSecret, 500);
   const header = request.headers.get("authorization");
   if (!header?.startsWith("Bearer ")) {
     return rpcError(null, { code: ErrorCode.Forbidden, message: "the request needs an access token" }, 401, challenge);
@@ -142,14 +137,9 @@ async function authorize(
     const invalid = { "www-authenticate": `${challenge["www-authenticate"]}, error="invalid_token"` };
     return rpcError(null, { code: ErrorCode.Forbidden, message: "the access token is not valid" }, 401, invalid);
   }
-  const admin = adminOf(e, caller.auth, options.admins);
+  const admin = adminOf(app, caller.auth, options.admins);
   if (!admin) return rpcError(null, { code: ErrorCode.Forbidden, message: `${caller.auth.email.toLowerCase()} is not an admin` }, 403);
   return { email: admin.email, client: caller.client };
-}
-
-function isAdmin(e: Env, user: User, admins: string | undefined): boolean {
-  const auth = { role: "authenticated" as const, sub: user.id, email: user.email, groups: user.groups };
-  return adminOf(e, auth, admins) !== undefined;
 }
 
 function parseRequest(body: unknown): { request: Request_ } | { error: RpcError } {

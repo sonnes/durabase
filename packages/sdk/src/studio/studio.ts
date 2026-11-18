@@ -41,8 +41,6 @@ export interface StudioOptions extends AdminOptions {
   create?: readonly string[];
 }
 
-type Env = Record<string, unknown>;
-
 export async function studio(request: Request, env: unknown, options: StudioOptions = {}): Promise<Response | undefined> {
   await createListed(env as object, options.create, { bindings: options.bindings });
   const base = (options.path ?? "/_durabase").replace(/\/$/, "");
@@ -69,16 +67,15 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   if (rest !== "/rpc") return new Response("not found", { status: 404 });
   if (request.method !== "POST") return failed({ code: ErrorCode.InvalidRequest, message: "use POST" }, 405);
 
-  const e = env as Env;
   const { secret, authDO } = app;
-  if (!secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
+  if (!secret) return failed(app.missingSecret, 500);
 
   const session = await authenticate(request, secret, authDO);
   if (session.auth.role !== "authenticated") {
     return withCookies(failed({ code: ErrorCode.Forbidden, message: "sign in first" }, 401), session.cookies);
   }
   const user = session.auth;
-  const admin = adminOf(e, user, options.admins);
+  const admin = adminOf(app, user, options.admins);
   if (!admin) {
     return withCookies(failed({ code: ErrorCode.Forbidden, message: `${user.email.toLowerCase()} is not an admin` }, 403), session.cookies);
   }

@@ -9,6 +9,7 @@
 // call the functions, and send the sign-in email through the Mailbox DO.
 // serve() calls these methods. The Worker signs the tokens.
 
+import { appEnv, type AppEnv } from "../app";
 import { database } from "../database";
 import { DEFAULT_SECRET } from "../names";
 import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type RpcError, type RpcResponse } from "../protocol";
@@ -120,8 +121,7 @@ export function auth(options: AuthOptions) {
       const message = render({ email: address, link, code, minutes: CODE_MINUTES });
       // Local email goes to no inbox, so wrangler dev shows the code in its log.
       if (isLocalOrigin(origin)) console.log(`durabase: the sign-in code for ${address} is ${code}`);
-      const ns = this.binding<DurableObjectNamespace>(mailboxBinding);
-      const mailbox = ns.get(ns.idFromName(options.from)) as unknown as Stub;
+      const mailbox = this.app().stub(mailboxBinding, options.from) as unknown as Stub;
       await unwrap(
         await mailbox.rpc({
           jsonrpc: "2.0",
@@ -184,18 +184,14 @@ export function auth(options: AuthOptions) {
       return unwrap(await this.rpc({ jsonrpc: "2.0", id: 1, method: `${FUNCTION_PREFIX}${name}`, params }));
     }
 
-    private secret(): string {
-      const value = (this.env as unknown as Record<string, unknown>)[secretBinding];
-      if (typeof value !== "string" || value.length < 32) {
-        throw new Error(`the Auth DO needs the secret ${secretBinding}, of 32 characters or more`);
-      }
-      return value;
+    private app(): AppEnv {
+      return appEnv(this.env, { secret: secretBinding });
     }
 
-    private binding<T>(name: string): T {
-      const value = (this.env as unknown as Record<string, unknown>)[name];
-      if (!value) throw new Error(`the Auth DO has no binding ${name}`);
-      return value as T;
+    private secret(): string {
+      const app = this.app();
+      if (app.secret === undefined) throw new Error(app.missingSecret.message);
+      return app.secret;
     }
   };
 }

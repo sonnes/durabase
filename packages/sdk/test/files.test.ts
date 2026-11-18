@@ -96,6 +96,11 @@ describe("the service role", () => {
     const noOrigin = createClient("files://printables", { env });
     expect((await noOrigin.createSignedUrl(name, { expiresIn: 60 })).error).toMatchObject({ code: -32600 });
   });
+
+  it("needs a secret of 32 characters or more", () => {
+    const short = { ...env, DURABASE_AUTH_SECRET: "x".repeat(31) };
+    expect(() => createClient("files://printables", { env: short })).toThrow("the secret DURABASE_AUTH_SECRET must have 32 characters or more");
+  });
 });
 
 describe("uploads over HTTP", () => {

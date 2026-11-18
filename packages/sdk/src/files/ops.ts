@@ -6,7 +6,8 @@ import { SERVICE, type Auth } from "../caller";
 import { ErrorCode, type RpcError } from "../protocol";
 import { signFile } from "../auth/tokens";
 import { FILES_DO } from "../names";
-import { filePath } from "../uri";
+import type { AppEnv } from "../app";
+import { BINDINGS, FILES_BUCKET, filePath } from "../uri";
 import type { FileRow, FilesDO, Outcome } from "./files";
 
 export interface FilesBindings {
@@ -23,13 +24,13 @@ export interface FilesEnv {
   binding: string;
 }
 
-export function filesEnv(env: unknown, bindings: FilesBindings = {}): FilesEnv {
-  const e = env as Record<string, unknown>;
-  const ns = e[bindings.files ?? "FILES"] as DurableObjectNamespace<FilesDO> | undefined;
-  const bucket = e[bindings.filesBucket ?? "FILES_BUCKET"] as R2Bucket | undefined;
-  if (!ns) throw new Error(`the Worker has no binding ${bindings.files ?? "FILES"}`);
-  if (!bucket) throw new Error(`the Worker has no binding ${bindings.filesBucket ?? "FILES_BUCKET"}`);
-  return { files: ns.get(ns.idFromName(FILES_DO)), bucket, binding: bindings.files ?? "FILES" };
+export function filesEnv(app: AppEnv, bindings: FilesBindings = {}): FilesEnv {
+  const binding = bindings.files ?? BINDINGS.files;
+  return {
+    files: app.stub<FilesDO>(binding, FILES_DO),
+    bucket: app.binding<R2Bucket>(bindings.filesBucket ?? FILES_BUCKET),
+    binding,
+  };
 }
 
 // The public flag of each bucket, by binding and bucket. The flag is in the

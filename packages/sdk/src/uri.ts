@@ -73,3 +73,6 @@ export const BINDINGS: Record<Scheme, string> = {
   auth: "AUTH",
   files: "FILES",
 };
+
+// The default binding of the R2 bucket of the Files DO.
+export const FILES_BUCKET = "FILES_BUCKET";

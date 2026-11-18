@@ -9,6 +9,7 @@
 //
 // An error has an HTTP status and the body { code, message, data? }.
 
+import type { AppEnv } from "../app";
 import type { Session } from "../auth/session";
 import { verifyFile } from "../auth/tokens";
 import { restError, withCookies } from "../http";
@@ -25,13 +26,13 @@ const SAFE_HEADERS = {
 
 export async function serveFiles(
   request: Request,
-  env: unknown,
+  app: AppEnv,
   route: Address,
   bindings: FilesBindings,
-  secret: string | undefined,
   session: () => Promise<Session>,
 ): Promise<Response> {
-  const fe = filesEnv(env, bindings);
+  const secret = app.secret;
+  const fe = filesEnv(app, bindings);
   const bucket = route.authority;
   const name = route.path.join("/");
 

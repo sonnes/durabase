@@ -56,18 +56,15 @@ export interface ServeOptions {
   create?: readonly string[];
 }
 
-type Env = Record<string, unknown>;
-
 export async function serve(request: Request, env: unknown, options: ServeOptions = {}): Promise<Response | undefined> {
   const createBindings = { db: options.bindings?.db, auth: options.bindings?.auth };
   await createListed(env as object, options.create, { bindings: createBindings });
   const route = parseRoute(new URL(request.url).pathname);
   if (!route || route.scheme === "mail") return undefined;
-  const e = env as Env;
   const app = appEnv(env, options);
   const { secret, authDO } = app;
 
-  const limiter = e[options.bindings?.limit ?? DEFAULT_LIMIT] as Limiter | undefined;
+  const limiter = app.optionalBinding<Limiter>(options.bindings?.limit ?? DEFAULT_LIMIT);
   const refused = await limitRequest(request, limiter, `${route.scheme}/${route.authority}`);
   if (refused) return refused;
 
@@ -77,7 +74,7 @@ export async function serve(request: Request, env: unknown, options: ServeOption
     case "auth":
       return serveAuth(request, route, app, maxBody);
     case "files":
-      return serveFiles(request, e, route, options.bindings ?? {}, secret, () => authenticate(request, secret, authDO));
+      return serveFiles(request, app, route, options.bindings ?? {}, () => authenticate(request, secret, authDO));
     case "db": {
       if (route.path.length === 0) {
         const message = "use a REST route, such as GET /db/<name>/<table> or POST /db/<name>/rpc/<function>";
@@ -114,9 +111,8 @@ async function serveRest(
   if (!parsed.ok) return restError(parsed.error, parsed.status);
 
   const s = await session();
-  const ns = app.binding<DurableObjectNamespace>(options.bindings?.db ?? BINDINGS.db);
   const hint = options.locationHint ? { locationHint: options.locationHint } : undefined;
-  const stub = ns.get(ns.idFromName(route.authority), hint) as unknown as DatabaseRpc;
+  const stub = app.stub(options.bindings?.db ?? BINDINGS.db, route.authority, hint) as unknown as DatabaseRpc;
   const envelopes = parsed.calls.map((c, i) => ({ jsonrpc: "2.0", id: i, method: c.method, params: c.params }));
   // Each envelope has an id, so the DO answers each one.
   const answer = (await stub.rpcAs(parsed.kind === "batch" ? envelopes : envelopes[0], s.auth)) as RpcResponse | RpcResponse[];
@@ -131,7 +127,7 @@ async function serveAuth(
 ): Promise<Response | undefined> {
   const { realm, secret, authDO } = app;
   if (route.authority !== realm) return restError({ code: ErrorCode.InvalidRequest, message: `unknown realm: ${route.authority}` }, 404);
-  if (!secret) return restError({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${app.secretName}` }, 500);
+  if (!secret) return restError(app.missingSecret, 500);
 
   if (route.path.length === 1 && route.path[0] === "callback" && request.method === "GET") {
     return callback(request, secret, authDO);

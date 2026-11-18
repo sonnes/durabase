@@ -9,7 +9,7 @@
 //   media.getPublicUrl("products/brick-kit/1.jpg");
 //   await printables.createSignedUrl("atlas/india.pdf", { expiresIn: 7 * 24 * 3600 });
 
-import { DEFAULT_SECRET } from "../names";
+import { appEnv, type AppEnv } from "../app";
 import { SERVICE } from "../caller";
 import type { ClientOptions } from "../client";
 import { ErrorCode } from "../protocol";
@@ -44,7 +44,7 @@ function sizeOf(body: UploadBody): number | undefined {
 
 export class FilesClient {
   readonly #http?: { fetch: FetchFn; origin: string };
-  readonly #env?: { fe: FilesEnv; secret: string | undefined; secretName: string; origin: string | undefined };
+  readonly #env?: { fe: FilesEnv; app: AppEnv; origin: string | undefined };
 
   constructor(
     readonly bucket: string,
@@ -52,12 +52,10 @@ export class FilesClient {
   ) {
     const env = options.env;
     if (env) {
-      const secretName = options.secret ?? DEFAULT_SECRET;
-      const secret = (env as Record<string, unknown>)[secretName];
+      const app = appEnv(env, { secret: options.secret });
       this.#env = {
-        fe: filesEnv(env, options.bindings),
-        secret: typeof secret === "string" ? secret : undefined,
-        secretName,
+        fe: filesEnv(app, options.bindings),
+        app,
         origin: options.origin?.replace(/\/+$/, ""),
       };
     } else {
@@ -116,7 +114,8 @@ export class FilesClient {
     if (!e.origin) {
       return failed({ code: ErrorCode.InvalidRequest, message: "createSignedUrl needs the origin of the site, such as createClient(uri, { env, origin })" });
     }
-    if (!e.secret) return failed({ code: ErrorCode.InternalError, message: `the Worker needs the secret ${e.secretName}` });
-    return result(await signedUrl(e.fe, e.secret, { origin: e.origin, bucket: this.bucket, name, expiresIn: opts.expiresIn }));
+    const secret = e.app.secret;
+    if (!secret) return failed(e.app.missingSecret);
+    return result(await signedUrl(e.fe, secret, { origin: e.origin, bucket: this.bucket, name, expiresIn: opts.expiresIn }));
   }
 }
