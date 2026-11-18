@@ -193,17 +193,26 @@ function dispatch(ctx: Context, call: Call): unknown {
 function parseArgs(schema: z.ZodType, params: unknown): unknown {
   const r = schema.safeParse(params ?? {});
   if (r.success) return r.data;
-  const messages = r.error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message));
-  throw new DurabaseError(ErrorCode.InvalidParams, messages.join("; "), {
+  throw new DurabaseError(ErrorCode.InvalidParams, issuesMessage(r.error), {
     issues: r.error.issues.map((i) => ({ path: i.path.map(String), message: i.message })),
   });
+}
+
+// The path and the message of each issue, such as "table: Invalid input".
+export function issuesMessage(error: z.ZodError): string {
+  return error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message)).join("; ");
+}
+
+// The JSON Schema of the input of a zod schema.
+export function inputJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  return z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
 }
 
 // The name, the access and the JSON Schema of the arguments of each function.
 export function listFunctions(functions: Context["functions"]): FunctionInfo[] {
   return [...functions].map(([name, f]) => {
     const info: FunctionInfo = { name, public: f.public };
-    if (f.args) info.args = z.toJSONSchema(f.args, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+    if (f.args) info.args = inputJsonSchema(f.args);
     return info;
   });
 }

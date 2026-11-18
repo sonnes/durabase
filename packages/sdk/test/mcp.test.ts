@@ -224,6 +224,12 @@ describe("resources", () => {
     expect(JSON.parse(table.body!.result.contents[0].text)).toEqual([{ name: "a", value: 1 }]);
   });
 
+  it("reads a realm as databases.describe reads it", async () => {
+    const realm = await mcp("resources/read", { uri: "auth://main" });
+    const tables = JSON.parse(realm.body!.result.contents[0].text).tables.map((t: { name: string }) => t.name);
+    expect(tables).toEqual(expect.arrayContaining(["users", "sessions"]));
+  });
+
   it("answers an unknown resource with -32002", async () => {
     const { body } = await mcp("resources/read", { uri: "https://example.com" });
     expect(body?.error?.code).toBe(-32002);

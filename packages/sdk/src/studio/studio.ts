@@ -18,38 +18,24 @@
 // each other name.
 
 import { adminOf, ADMIN_GROUP } from "../admin/admins";
-import { runAction, type Answer } from "../admin/catalog";
+import { adminContext, runAction, type AdminContext, type AdminOptions, type Answer } from "../admin/catalog";
 import { appEnv } from "../app";
 import { AUTH_ROUTES, authPath, type AuthRoute } from "../auth/routes";
 import { authenticate } from "../auth/session";
 import { createListed } from "../create";
-import type { DatabaseRpc } from "../database";
-import type { FilesBindings } from "../files/ops";
 import { MAX_BODY, readJson, withCookies } from "../http";
 import { ErrorCode, type RpcError } from "../protocol";
-import type { Scheme } from "../uri";
 import { page, type AuthUrls } from "./page";
 
-export interface StudioOptions {
+export interface StudioOptions extends AdminOptions {
   // The path of the studio. The default is /_durabase.
   path?: string;
-  // The realm of the admins: the name of the Auth DO. The default is "main".
-  realm?: string;
   // The binding of the secret that signs the sessions. The default is
   // DURABASE_AUTH_SECRET.
   secret?: string;
   // The binding of the list of admin addresses, divided by commas. The
   // default is DURABASE_ADMINS.
   admins?: string;
-  // The names of the databases, such as ["shop"]. The studio lists them.
-  databases?: string[];
-  // The realms. The default is [realm].
-  realms?: string[];
-  // The addresses of the mailboxes.
-  mailboxes?: string[];
-  // The names of the bindings. The defaults are DB, MAILBOX, AUTH, FILES and
-  // FILES_BUCKET.
-  bindings?: Partial<Record<Scheme, string>> & FilesBindings;
   // The databases, realms and mailboxes that studio() creates on the first
   // request of each isolate, such as ["db://shop", "auth://main"].
   create?: readonly string[];
@@ -105,27 +91,27 @@ export async function studio(request: Request, env: unknown, options: StudioOpti
   }
   const params = typeof call.params === "object" && call.params !== null ? call.params : {};
 
-  let answer: Answer;
-  if (call.method === "me") {
-    // The first call of the page adds the group to an admin of the list, so
-    // the next access token of the user carries it.
-    if (admin.listed && !admin.inGroup) {
-      const stub = authDO() as unknown as DatabaseRpc;
-      await stub.rpc({ jsonrpc: "2.0", id: 1, method: "fn.set_groups", params: { id: user.sub, groups: [...user.groups, ADMIN_GROUP] } });
-    }
-    answer = {
-      result: {
-        email: admin.email,
-        databases: options.databases ?? [],
-        realms: options.realms ?? [realm],
-        mailboxes: options.mailboxes ?? [],
-      },
-    };
-  } else {
-    const ctx = { env: e, app, options, actor: admin.email, origin: url.origin };
-    answer = await runAction(ctx, call.method, params);
-  }
+  const ctx = adminContext(env, app, options, { actor: admin.email, origin: url.origin });
+  const needsGroup = admin.listed && !admin.inGroup;
+  const answer = call.method === "me" ? await me(ctx, needsGroup, user.sub, user.groups) : await runAction(ctx, call.method, params);
   return withCookies(Response.json(answer, { headers: { "cache-control": "no-store" } }), session.cookies);
+}
+
+// The admin and the lists of the app. The first call of the page adds the
+// group to an admin of the list, so the next access token of the user
+// carries it.
+async function me(ctx: AdminContext, grant: boolean, id: string, groups: readonly string[]): Promise<Answer> {
+  if (grant) {
+    const granted = await runAction(ctx, "users.set_groups", { id, groups: [...groups, ADMIN_GROUP] });
+    if ("error" in granted) return granted;
+  }
+  const lists: Record<string, unknown> = {};
+  for (const name of ["databases", "realms", "mailboxes"]) {
+    const out = await runAction(ctx, `${name}.list`, {});
+    if ("error" in out) return out;
+    lists[name] = out.result;
+  }
+  return { result: { email: ctx.actor, ...lists } };
 }
 
 function failed(error: RpcError, status: number): Response {

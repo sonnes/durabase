@@ -25,6 +25,7 @@ import { filesEnv, list as listFiles, remove as removeFiles, signedUrl, type Fil
 import type { AppEnv } from "../app";
 import { MarkReadInput, MoveInput, ReplyInput, RetryInput, SendInput } from "../mailbox/functions";
 import { Column, ErrorCode, Where, type RpcError, type RpcResponse } from "../protocol";
+import { inputJsonSchema, issuesMessage } from "../rpc";
 import { BINDINGS, parseUri, type Address, type Scheme } from "../uri";
 
 export interface AdminOptions {
@@ -42,6 +43,7 @@ export interface AdminOptions {
 
 // The caller of an action.
 export interface AdminContext {
+  // The bindings of the DOs, for create, remove and the Files DO.
   env: Record<string, unknown>;
   // The secret, the realm and the Auth DO of the app.
   app: AppEnv;
@@ -52,6 +54,30 @@ export interface AdminContext {
   via?: string;
   // The origin of the site, for files.get_url.
   origin: string;
+}
+
+export interface Caller {
+  actor: string;
+  origin: string;
+  via?: string;
+}
+
+// The context of the actions of one admin. It keeps only the options of the
+// catalog.
+export function adminContext(env: unknown, app: AppEnv, options: AdminOptions, caller: Caller): AdminContext {
+  return {
+    env: env as Record<string, unknown>,
+    app,
+    options: {
+      databases: options.databases,
+      realms: options.realms,
+      mailboxes: options.mailboxes,
+      bindings: options.bindings,
+    },
+    actor: caller.actor,
+    via: caller.via,
+    origin: caller.origin,
+  };
 }
 
 export type Answer = { result: unknown } | { error: RpcError };
@@ -106,7 +132,6 @@ function database(ctx: AdminContext, nameOrUri: string): Target {
   return stub(ctx, address.scheme, address.authority);
 }
 
-// The stub of one name, from the binding of its scheme.
 function stub(ctx: AdminContext, scheme: Exclude<Scheme, "files">, name: string): Target {
   const binding = ctx.options.bindings?.[scheme] ?? BINDINGS[scheme];
   const ns = ctx.env[binding] as DurableObjectNamespace | undefined;
@@ -118,11 +143,9 @@ function realmOf(ctx: AdminContext, realm: string | undefined): string {
   return realm ?? ctx.app.realm;
 }
 
-// One call to a DO, as the service role.
 async function call(target: Target, method: string, params: unknown): Promise<Answer> {
   if ("error" in target) return target;
-  const out = (await target.stub.rpc({ jsonrpc: "2.0", id: 1, method, params })) as RpcResponse | undefined;
-  if (!out) return { result: null };
+  const out = (await target.stub.rpc({ jsonrpc: "2.0", id: 1, method, params })) as RpcResponse;
   return "error" in out ? { error: out.error } : { result: out.result };
 }
 
@@ -440,10 +463,14 @@ export const ACTIONS: readonly Action[] = [
   // ---- buckets and files
   action({
     name: "buckets.list",
-    description: "Lists the buckets of the app, with their size limit, types and access.",
+    description: "Lists the buckets of the app, with their size limit, types and access. A Worker with no Files DO has no buckets.",
     input: z.object({}),
     hints: { readOnly: true },
-    run: async (ctx) => ({ result: await files(ctx).files.buckets() }),
+    run: async (ctx) => {
+      const hasFiles = ctx.env[ctx.options.bindings?.files ?? BINDINGS.files] !== undefined;
+      if (!hasFiles) return { result: [] };
+      return { result: await files(ctx).files.buckets() };
+    },
   }),
   action({
     name: "files.list",
@@ -509,24 +536,48 @@ export function findAction(name: string): Action | undefined {
   return BY_NAME.get(name);
 }
 
-// Parses the arguments, and runs the action.
+// Runs the action of this name. An unknown name is MethodNotFound.
 export async function runAction(ctx: AdminContext, name: string, args: unknown): Promise<Answer> {
   const a = BY_NAME.get(name);
   if (!a) return { error: { code: ErrorCode.MethodNotFound, message: `unknown action: ${name}` } };
+  return callAction(ctx, a, args);
+}
+
+// Parses the arguments, and runs the action.
+export async function callAction(ctx: AdminContext, a: Action, args: unknown): Promise<Answer> {
   const parsed = a.input.safeParse(args ?? {});
-  if (!parsed.success) {
-    const message = parsed.error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message)).join("; ");
-    return { error: { code: ErrorCode.InvalidParams, message } };
-  }
+  if (!parsed.success) return { error: { code: ErrorCode.InvalidParams, message: issuesMessage(parsed.error) } };
   try {
     return await a.run(ctx, parsed.data);
   } catch (error) {
-    console.error(`durabase admin: ${name} failed:`, error);
+    console.error(`durabase admin: ${a.name} failed:`, error);
     return { error: { code: ErrorCode.InternalError, message: error instanceof Error ? error.message : String(error) } };
   }
 }
 
+// The action that reads a URI, or undefined if no action reads it:
+//
+//   db://shop, auth://main      databases.describe
+//   db://shop/orders            rows.select
+//   mail://help@shop.example    messages.list
+//   files://media               files.list
+export function uriAction(uri: string): { name: string; args: Record<string, unknown> } | undefined {
+  let address: Address;
+  try {
+    address = parseUri(uri);
+  } catch {
+    return undefined;
+  }
+  const { scheme, authority, path } = address;
+  if (path.length === 1 && scheme === "db") return { name: "rows.select", args: { database: authority, table: path[0] } };
+  if (path.length > 0) return undefined;
+  if (scheme === "db") return { name: "databases.describe", args: { database: authority } };
+  if (scheme === "auth") return { name: "databases.describe", args: { database: `auth://${authority}` } };
+  if (scheme === "mail") return { name: "messages.list", args: { mailbox: authority } };
+  return { name: "files.list", args: { bucket: authority } };
+}
+
 // The JSON Schema of the input of an action, for tools/list.
 export function inputSchema(a: Action): Record<string, unknown> {
-  return z.toJSONSchema(a.input, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+  return inputJsonSchema(a.input);
 }

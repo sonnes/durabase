@@ -90,9 +90,27 @@ describe("the admin check", () => {
     expect(out.result).toMatchObject({ email: "ops@shop.example" });
   });
 
-  it("accepts an address of DURABASE_ADMINS", async () => {
-    const out = await call(await cookieOf("Boss@Shop.example"), "me");
+  it("accepts an address of DURABASE_ADMINS, adds the group admin and writes an audit row", async () => {
+    const stub = env.AUTH.get(env.AUTH.idFromName("main"));
+    // Another test can sign this address in. The user starts with no group.
+    const id = await runInDurableObject(stub, (_i, state) => {
+      const sql = "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO UPDATE SET groups = '[]' RETURNING id";
+      return state.storage.sql.exec<{ id: string }>(sql, crypto.randomUUID(), "boss@shop.example", Date.now()).one().id;
+    });
+    const token = await signAccess(SECRET, { id, email: "Boss@Shop.example", groups: [] }, crypto.randomUUID());
+    const out = await call(`__Host-durabase-access=${token}`, "me");
     expect(out.result).toMatchObject({ email: "boss@shop.example" });
+    const row = await runInDurableObject(stub, (_i, state) => ({
+      groups: state.storage.sql.exec<{ g: string }>("SELECT groups AS g FROM users WHERE id = ?", id).one().g,
+    }));
+    expect(JSON.parse(row.groups)).toEqual(["admin"]);
+    const audit = await call<{ actor: string; action: string }[]>(await admin(), "audit.list", { uri: "auth://main", path: `users/${id}`, limit: 1 });
+    expect(audit.result?.map((a) => [a.actor, a.action])).toEqual([["boss@shop.example", "groups"]]);
+  });
+
+  it("gives the error of the grant of the group admin", async () => {
+    const out = await call(await cookieOf("boss@shop.example"), "me");
+    expect(out.error?.message).toMatch(/^no user: /);
   });
 
   it("refuses a call from another site", async () => {

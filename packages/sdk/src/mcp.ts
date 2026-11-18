@@ -16,15 +16,13 @@
 //   resources/read             a URI as JSON
 
 import { adminOf } from "./admin/admins";
-import { ACTIONS, findAction, inputSchema, runAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
+import { ACTIONS, adminContext, callAction, findAction, inputSchema, runAction, uriAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
 import { appEnv, type AppEnv } from "./app";
 import { isOAuthPath, oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
 import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
-import { filesEnv } from "./files/ops";
 import { MAX_BODY, readJson } from "./http";
 import { ErrorCode, type Id, type RpcError } from "./protocol";
-import { parseUri } from "./uri";
 
 export const MCP_VERSION = "2026-07-28";
 
@@ -112,14 +110,11 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
   if (mismatch) return rpcError(req.id, mismatch.error, 400);
 
   const clientInfo = (req.params._meta as Record<string, { name?: string }> | undefined)?.["io.modelcontextprotocol/clientInfo"];
-  const ctx: AdminContext = {
-    env: e,
-    app,
-    options,
+  const ctx = adminContext(env, app, options, {
     actor: caller.email,
     via: caller.client ?? (typeof clientInfo?.name === "string" ? clientInfo.name.slice(0, 100) : "MCP"),
     origin: url.origin,
-  };
+  });
   return dispatch(ctx, req);
 }
 
@@ -222,11 +217,14 @@ async function dispatch(ctx: AdminContext, req: Request_): Promise<Response> {
       const name = req.params.name;
       const action = typeof name === "string" ? findAction(name) : undefined;
       if (!action) return rpcError(id, { code: ErrorCode.InvalidParams, message: `unknown tool: ${String(name)}` });
-      const answer = await runAction(ctx, action.name, req.params.arguments ?? {});
+      const answer = await callAction(ctx, action, req.params.arguments);
       return result(id, callResult(answer));
     }
-    case "resources/list":
-      return result(id, { resources: await resourcesOf(ctx), ttlMs: 60_000, cacheScope: "private" });
+    case "resources/list": {
+      const resources = await resourcesOf(ctx);
+      if ("error" in resources) return rpcError(id, resources.error);
+      return result(id, { resources: resources.result, ttlMs: 60_000, cacheScope: "private" });
+    }
     case "resources/templates/list":
       return result(id, {
         resourceTemplates: [
@@ -274,37 +272,33 @@ function callResult(answer: Answer) {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], structuredContent: structured };
 }
 
-async function resourcesOf(ctx: AdminContext) {
-  const o = ctx.options;
-  const out: { uri: string; name: string; description: string; mimeType: string }[] = [];
-  for (const name of o.databases ?? []) out.push({ uri: `db://${name}`, name, description: "A database: its tables and schema", mimeType: "application/json" });
-  for (const name of o.realms ?? [ctx.app.realm]) {
-    out.push({ uri: `auth://${name}`, name, description: "A realm: its newest users", mimeType: "application/json" });
+// The resources of the lists of the catalog.
+const RESOURCES = [
+  { list: "databases.list", scheme: "db", description: "A database: its tables and schema" },
+  { list: "realms.list", scheme: "auth", description: "A realm: its tables and schema" },
+  { list: "mailboxes.list", scheme: "mail", description: "A mailbox: its newest messages" },
+  { list: "buckets.list", scheme: "files", description: "A bucket: its files" },
+] as const;
+
+type Resource = { uri: string; name: string; description: string; mimeType: string };
+
+async function resourcesOf(ctx: AdminContext): Promise<{ result: Resource[] } | { error: RpcError }> {
+  const out: Resource[] = [];
+  for (const r of RESOURCES) {
+    const answer = await runAction(ctx, r.list, {});
+    if ("error" in answer) return answer;
+    for (const item of answer.result as (string | { name: string })[]) {
+      const name = typeof item === "string" ? item : item.name;
+      out.push({ uri: `${r.scheme}://${name}`, name, description: r.description, mimeType: "application/json" });
+    }
   }
-  for (const name of o.mailboxes ?? []) out.push({ uri: `mail://${name}`, name, description: "A mailbox: its newest messages", mimeType: "application/json" });
-  const fe = filesEnv(ctx.env, o.bindings ?? {});
-  try {
-    for (const b of await fe.files.buckets()) out.push({ uri: `files://${b.name}`, name: b.name, description: "A bucket: its files", mimeType: "application/json" });
-  } catch {
-    // The Worker has no Files DO.
-  }
-  return out;
+  return { result: out };
 }
 
 async function readResource(ctx: AdminContext, uri: string): Promise<Answer> {
-  let address;
-  try {
-    address = parseUri(uri);
-  } catch {
-    return { error: { code: RESOURCE_NOT_FOUND, message: `not a resource of this server: ${uri}` } };
-  }
-  const { scheme, authority, path } = address;
-  if (scheme === "db" && path.length === 0) return runAction(ctx, "databases.describe", { database: authority });
-  if (scheme === "db" && path.length === 1) return runAction(ctx, "rows.select", { database: authority, table: path[0] });
-  if (scheme === "auth" && path.length === 0) return runAction(ctx, "users.list", { realm: authority });
-  if (scheme === "mail" && path.length === 0) return runAction(ctx, "messages.list", { mailbox: authority });
-  if (scheme === "files" && path.length === 0) return runAction(ctx, "files.list", { bucket: authority });
-  return { error: { code: RESOURCE_NOT_FOUND, message: `not a resource of this server: ${uri}` } };
+  const read = uriAction(uri);
+  if (!read) return { error: { code: RESOURCE_NOT_FOUND, message: `not a resource of this server: ${uri}` } };
+  return runAction(ctx, read.name, read.args);
 }
 
 function result(id: Id, value: Record<string, unknown>): Response {
