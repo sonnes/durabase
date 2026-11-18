@@ -39,7 +39,8 @@ export type Tables = {
       client_name: string;
       redirect_uri: string;
       code_challenge: string;
-      resource: string;
+      kind: "access" | "id";
+      resource: string | null;
       scope: string;
       nonce: string | null;
       expires_at: number;
@@ -51,7 +52,8 @@ export type Tables = {
       client_name: string;
       redirect_uri: string;
       code_challenge: string;
-      resource: string;
+      kind: "access" | "id";
+      resource?: string | null;
       scope?: string;
       nonce?: string | null;
       expires_at: number;
@@ -63,7 +65,8 @@ export type Tables = {
       client_name?: string;
       redirect_uri?: string;
       code_challenge?: string;
-      resource?: string;
+      kind?: "access" | "id";
+      resource?: string | null;
       scope?: string;
       nonce?: string | null;
       expires_at?: number;
@@ -206,7 +209,7 @@ export const migrations: Migration[] = [
     version: 3,
     name: "oauth",
     statements: [
-      "CREATE TABLE \"oauth_codes\" (\n  \"code_hash\" text primary key,\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"client_name\" text not null,\n  \"redirect_uri\" text not null,\n  \"code_challenge\" text not null,\n  \"resource\" text not null,\n  \"scope\" text not null default '',\n  \"nonce\" text,\n  \"expires_at\" integer not null\n)",
+      "CREATE TABLE \"oauth_codes\" (\n  \"code_hash\" text primary key,\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"client_name\" text not null,\n  \"redirect_uri\" text not null,\n  \"code_challenge\" text not null,\n  \"kind\" text not null check (\"kind\" in ('access', 'id')),\n  \"resource\" text,\n  \"scope\" text not null default '',\n  \"nonce\" text,\n  \"expires_at\" integer not null\n)",
       "CREATE TABLE \"oauth_grants\" (\n  \"user_id\" text not null references \"users\" (\"id\") on delete cascade,\n  \"client_id\" text not null,\n  \"created_at\" integer not null,\n  primary key (\"user_id\", \"client_id\")\n)",
       "ALTER TABLE \"sessions\" ADD COLUMN \"client_id\" text",
       "ALTER TABLE \"sessions\" ADD COLUMN \"client_name\" text",

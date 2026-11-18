@@ -67,9 +67,12 @@ create table oauth_codes (
   redirect_uri text not null,
   -- The S256 PKCE challenge.
   code_challenge text not null,
-  -- The URL of the MCP endpoint, such as https://shop.example/mcp. A code
-  -- with the scope openid has an empty resource.
-  resource text not null,
+  -- "access" gives a session of the MCP endpoint. "id" (the scope openid)
+  -- gives only an ID token.
+  kind text not null check (kind in ('access', 'id')),
+  -- The URL of the MCP endpoint, such as https://shop.example/mcp. An "id"
+  -- code has null.
+  resource text,
   -- The scopes, divided by spaces, such as "openid email".
   scope text not null default '',
   -- The nonce of an OIDC request. The ID token carries it.

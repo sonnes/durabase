@@ -45,7 +45,7 @@ async function lastCode(email: string): Promise<string> {
 
 // Signs in a fresh user in the browser, and gives the cookies. With admin,
 // the user row gets the group admin.
-async function browserUser(admin = true): Promise<{ email: string; cookie: string }> {
+async function browserUser(admin = true): Promise<{ id: string; email: string; cookie: string }> {
   const email = freshEmail();
   const json = { origin: ORIGIN, "content-type": "application/json" };
   await SELF.fetch(`${ORIGIN}/auth/main/otp`, { method: "POST", headers: json, body: JSON.stringify({ email }) });
@@ -53,7 +53,7 @@ async function browserUser(admin = true): Promise<{ email: string; cookie: strin
   const res = await SELF.fetch(`${ORIGIN}/auth/main/verify`, { method: "POST", headers: json, body: JSON.stringify({ email, code }) });
   const { user } = (await res.json()) as { user: { id: string } };
   if (admin) await authDO().setGroups(user.id, ["admin"]);
-  return { email, cookie: cookieHeader(res) };
+  return { id: user.id, email, cookie: cookieHeader(res) };
 }
 
 function base64url(bytes: ArrayBuffer): string {
@@ -101,12 +101,12 @@ async function token(form: Record<string, string>) {
 
 // An admin allows Claude. Gives the code of the redirect and the verifier.
 async function allow(params: Record<string, string> = {}) {
-  const { cookie } = await browserUser();
+  const { id, cookie } = await browserUser();
   const { verifier, challenge } = await pkce();
   const res = await post(authorizeUrl({ code_challenge: challenge, ...params }), { action: "allow" }, { cookie });
   expect(res.status).toBe(303);
   const to = new URL(res.headers.get("location")!);
-  return { to, code: to.searchParams.get("code")!, verifier };
+  return { to, code: to.searchParams.get("code")!, verifier, userId: id };
 }
 
 async function exchange(code: string, verifier: string, extra: Record<string, string> = {}) {
@@ -240,6 +240,19 @@ describe("the consent page", () => {
     expect(res.status).toBe(403);
   });
 
+  it("refuses a POST with no Origin", async () => {
+    const { cookie } = await browserUser();
+    const { challenge } = await pkce();
+    const res = await SELF.fetch(authorizeUrl({ code_challenge: challenge }), {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ action: "allow" }),
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
   it("redirects with a code, the state and the issuer on Allow", async () => {
     const { to, code } = await allow();
     expect(to.origin + to.pathname).toBe(CLAUDE_REDIRECT);
@@ -342,6 +355,20 @@ describe("the token endpoint", () => {
     expect((await mcpCall(body.access_token)).status).toBe(200);
     const next = await token({ grant_type: "refresh_token", refresh_token: body.refresh_token, client_id: CLAUDE });
     expect(next.res.status).toBe(200);
+  });
+
+  it("refuses a refresh of a user who is no longer an admin, and ends the session", async () => {
+    const { code, verifier, userId } = await allow();
+    const { body: first } = await exchange(code, verifier);
+    await authDO().setGroups(userId, []);
+    const refused = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: CLAUDE });
+    expect(refused.res.status).toBe(400);
+    expect(refused.body.error).toBe("invalid_grant");
+
+    // The user is an admin again, but the session is gone.
+    await authDO().setGroups(userId, ["admin"]);
+    const again = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: CLAUDE });
+    expect(again.body.error).toBe("invalid_grant");
   });
 
   it.each<{ name: string; form: (t: { refresh_token: string }) => Record<string, string> }>([

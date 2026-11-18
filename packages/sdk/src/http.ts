@@ -29,6 +29,12 @@ export function restError(error: RpcError, status = statusOf(error), headers?: H
   return Response.json(error, { status, headers });
 }
 
+// The answer to a method that the route does not take. allow lists the
+// methods that it takes, such as "GET, HEAD".
+export function methodNotAllowed(allow: string): Response {
+  return new Response(null, { status: 405, headers: { allow } });
+}
+
 // Adds the set-cookie headers of a session to a response.
 export function withCookies(res: Response, cookies: string[]): Response {
   for (const c of cookies) res.headers.append("set-cookie", c);

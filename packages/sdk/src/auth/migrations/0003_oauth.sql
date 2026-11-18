@@ -5,7 +5,8 @@ CREATE TABLE "oauth_codes" (
   "client_name" text not null,
   "redirect_uri" text not null,
   "code_challenge" text not null,
-  "resource" text not null,
+  "kind" text not null check ("kind" in ('access', 'id')),
+  "resource" text,
   "scope" text not null default '',
   "nonce" text,
   "expires_at" integer not null

@@ -89,6 +89,13 @@ export function sameOrigin(request: Request): boolean {
   return origin === null || origin === new URL(request.url).origin;
 }
 
+// A browser sends Origin with each POST. So a POST with no Origin, or with
+// another Origin, is not from a page of the site.
+export function fromPage(request: Request): boolean {
+  if (request.method === "GET" || request.method === "HEAD") return true;
+  return request.headers.get("origin") === new URL(request.url).origin;
+}
+
 export async function authenticate(request: Request, secret: string | undefined, authDO: () => DurableObjectStub<AuthDO>): Promise<Session> {
   if (!secret) return { auth: ANON, cookies: [] };
 
@@ -104,10 +111,8 @@ export async function authenticate(request: Request, secret: string | undefined,
   const access = jar.get(ACCESS_COOKIE);
   const refresh = jar.get(REFRESH_COOKIE);
   if (!access && !refresh) return { auth: ANON, cookies: [] };
-  // A browser sends Origin with each POST. A POST with a cookie and another
-  // Origin, or no Origin, is not from a page of the site. It goes on as anon.
-  const isRead = request.method === "GET" || request.method === "HEAD";
-  if (!isRead && request.headers.get("origin") !== new URL(request.url).origin) return { auth: ANON, cookies: [] };
+  // A request with a cookie that is not from a page goes on as anon.
+  if (!fromPage(request)) return { auth: ANON, cookies: [] };
 
   if (access) {
     const caller = await verifyAccess(secret, access);

@@ -18,10 +18,11 @@
 import { adminOf } from "./admin/admins";
 import { ACTIONS, adminContext, callAction, findAction, inputSchema, runAction, uriAction, type Action, type AdminContext, type AdminOptions, type Answer } from "./admin/catalog";
 import { appEnv, type AppEnv } from "./app";
+import type { User } from "./auth/functions";
 import { isOAuthPath, oauth, resourceMetadataUrl, type FetchFn } from "./auth/oauth";
 import { DEFAULT_OIDC_KEY } from "./auth/oidc";
 import { verifyAccess } from "./auth/tokens";
-import { MAX_BODY, readJson } from "./http";
+import { MAX_BODY, methodNotAllowed, readJson } from "./http";
 import { ErrorCode, type Id, type RpcError } from "./protocol";
 
 export const MCP_VERSION = "2026-07-28";
@@ -74,11 +75,10 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
   if (app.secret) {
     const oidcBinding = options.oidcKey ?? DEFAULT_OIDC_KEY;
     const oidcValue = app.optionalString(oidcBinding);
-    const answer = await oauth(request, env, {
+    const answer = await oauth(request, {
       path,
-      realm: app.realm,
       secret: app.secret,
-      admins: options.admins,
+      canAllow: (user) => isAdmin(e, user, options.admins),
       authDO: app.authDO,
       fetch: options.fetch,
       oidcKey: oidcValue === undefined ? undefined : { binding: oidcBinding, value: oidcValue },
@@ -87,7 +87,7 @@ export async function mcp(request: Request, env: unknown, options: McpOptions = 
   }
   if (url.pathname !== path) return undefined;
   if (request.method !== "POST") {
-    return new Response(null, { status: 405, headers: { allow: "POST" } });
+    return methodNotAllowed("POST");
   }
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== url.origin) {
@@ -145,6 +145,11 @@ async function authorize(
   const admin = adminOf(e, caller, options.admins);
   if (!admin) return rpcError(null, { code: ErrorCode.Forbidden, message: `${caller.email.toLowerCase()} is not an admin` }, 403);
   return { email: admin.email, client: caller.client };
+}
+
+function isAdmin(e: Env, user: User, admins: string | undefined): boolean {
+  const auth = { role: "authenticated" as const, sub: user.id, email: user.email, groups: user.groups };
+  return adminOf(e, auth, admins) !== undefined;
 }
 
 function parseRequest(body: unknown): { request: Request_ } | { error: RpcError } {

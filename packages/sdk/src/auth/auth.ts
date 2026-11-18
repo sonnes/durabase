@@ -14,7 +14,7 @@ import { DEFAULT_SECRET } from "../names";
 import { DurabaseError, ErrorCode, FUNCTION_PREFIX, type RpcError, type RpcResponse } from "../protocol";
 import { migrations } from "./auth.gen";
 import * as functions from "./functions";
-import type { Exchanged, Refreshed, User, Verified } from "./functions";
+import type { Exchanged, GrantKind, Refreshed, User, Verified } from "./functions";
 import { CODE_MINUTES } from "./functions";
 import { isLocalOrigin } from "./session";
 import { codeHash, linkHash, pkceChallenge, randomCode, randomToken, sha256 } from "./tokens";
@@ -65,7 +65,9 @@ export interface OAuthGrant {
   client_name: string;
   redirect_uri: string;
   code_challenge: string;
-  resource: string;
+  kind: GrantKind;
+  // An "id" code has no resource.
+  resource: string | null;
   // The scopes, divided by spaces, such as "openid email".
   scope: string;
   // The nonce of an OIDC request.
@@ -158,8 +160,8 @@ export function auth(options: AuthOptions) {
       return (await this.call("oauth_granted", { user_id: userId, client_id: clientId })) as boolean;
     }
 
-    // Takes an OAuth code and the PKCE verifier, and opens a session of the
-    // client.
+    // Takes an OAuth code and the PKCE verifier. An "access" code opens a
+    // session of the client.
     async oauthExchange(code: string, verifier: string, check: { client_id: string; redirect_uri: string; resource?: string }): Promise<Exchanged> {
       return (await this.call("oauth_exchange", {
         ...check,

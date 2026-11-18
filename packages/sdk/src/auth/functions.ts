@@ -33,15 +33,14 @@ export interface User {
 
 export type Verified = { ok: true; user: User; sid: string; counter: number } | { ok: false; reason: "invalid" | "expired" | "tries" | "locked" };
 export type Refreshed = { ok: true; user: User; sid: string; counter: number; client_name: string | null } | { ok: false };
-// A code with the scope openid opens no session: sid is null, and the client
-// gets only an ID token.
-export type Exchanged =
-  | { ok: true; user: User; sid: string | null; counter: number; client_name: string; scope: string; nonce: string | null }
-  | { ok: false; reason: string };
+// The kind of an OAuth code. An "access" code gives a session of the MCP
+// endpoint. An "id" code (the scope openid) gives only an ID token.
+export type GrantKind = "access" | "id";
 
-export function hasOpenId(scope: string): boolean {
-  return scope.split(" ").includes("openid");
-}
+export type Exchanged =
+  | { ok: true; kind: "session"; user: User; sid: string; counter: number; client_name: string }
+  | { ok: true; kind: "id"; user: User; scope: string; nonce: string | null }
+  | { ok: false; reason: string };
 
 // An OAuth code works one time, for this time.
 export const OAUTH_CODE_MS = 60_000;
@@ -180,21 +179,23 @@ const GrantInput = z.object({
   client_name: z.string(),
   redirect_uri: z.string(),
   code_challenge: z.string(),
-  resource: z.string(),
+  kind: z.enum(["access", "id"]),
+  // An "id" code has no resource.
+  resource: z.string().nullable(),
   scope: z.string(),
   nonce: z.string().nullable(),
 });
 
 // Keeps the hash of an OAuth code. The code works one time, for 1 minute.
-// A code with the scope openid also keeps the grant of the client, so the
-// next sign-in to the client shows no consent page.
+// An "id" code also keeps the grant of the client, so the next sign-in to
+// the client shows no consent page.
 export const oauth_grant = fn((tx, args: z.input<typeof GrantInput>) => {
   const a = parse(GrantInput, args);
   tx.sql("DELETE FROM oauth_codes WHERE expires_at <= ?", tx.now);
   tx.from("oauth_codes")
     .insert({ ...a, expires_at: tx.now + OAUTH_CODE_MS })
     .run();
-  if (hasOpenId(a.scope)) {
+  if (a.kind === "id") {
     tx.insertOrIgnore("oauth_grants", { user_id: a.user_id, client_id: a.client_id, created_at: tx.now });
   }
 });
@@ -215,8 +216,8 @@ const ExchangeInput = z.object({
   resource: z.string().optional(),
 });
 
-// Takes an OAuth code, and opens a session of the client. The code goes
-// also if a check fails, so nobody can try a second verifier.
+// Takes an OAuth code. An "access" code opens a session of the client. The
+// code goes also if a check fails, so nobody can try a second verifier.
 export const oauth_exchange = fn((tx, args: z.input<typeof ExchangeInput>): Exchanged => {
   const a = parse(ExchangeInput, args);
   const code = tx.from("oauth_codes").select("*").eq("code_hash", a.code_hash).maybeOne();
@@ -229,8 +230,7 @@ export const oauth_exchange = fn((tx, args: z.input<typeof ExchangeInput>): Exch
   if (a.resource !== undefined && a.resource !== code.resource) return { ok: false, reason: "the resource is not the resource of the code" };
   const user = tx.from("users").select("id", "email", "groups").eq("id", code.user_id).maybeOne();
   if (!user) return { ok: false, reason: "the user does not exist" };
-  const granted = { user: toUser(user), counter: 0, client_name: code.client_name, scope: code.scope, nonce: code.nonce };
-  if (hasOpenId(code.scope)) return { ok: true, sid: null, ...granted };
+  if (code.kind === "id") return { ok: true, kind: "id", user: toUser(user), scope: code.scope, nonce: code.nonce };
 
   const sid = crypto.randomUUID();
   tx.from("sessions")
@@ -245,7 +245,7 @@ export const oauth_exchange = fn((tx, args: z.input<typeof ExchangeInput>): Exch
       client_name: code.client_name,
     })
     .run();
-  return { ok: true, sid, ...granted };
+  return { ok: true, kind: "session", user: toUser(user), sid, counter: 0, client_name: code.client_name };
 });
 
 export const sign_out = fn((tx, args: { sid: string }) => {

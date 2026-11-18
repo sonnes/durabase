@@ -14,18 +14,17 @@
 // The consent page signs the admin in with the email code of the Auth DO,
 // and sets the session cookies of the browser. Each token of /mcp has the
 // audience of /mcp, so it does not work at the REST routes. Each refresh
-// token works only for its client, and each refresh checks the admin again.
+// token works only for its client, and each refresh asks canAllow again.
 //
 // A client that asks for the scope openid gets an ID token instead (oidc.ts).
-// Each user of the realm can sign in to it, and no admin check applies.
+// Each user of the realm can sign in to it, and canAllow does not apply.
 
 import { z } from "zod";
-import { withCookies } from "../http";
-import { adminOf } from "../admin/admins";
+import { methodNotAllowed, withCookies } from "../http";
 import type { AuthDO } from "./auth";
-import { hasOpenId, type User } from "./functions";
-import { DEFAULT_OIDC_KEY, ID_TOKEN_SECONDS, OIDC_METADATA, signIdToken, signingKey } from "./oidc";
-import { authenticate } from "./session";
+import type { GrantKind, User } from "./functions";
+import { ID_TOKEN_SECONDS, OIDC_METADATA, signIdToken, signingKey } from "./oidc";
+import { authenticate, fromPage } from "./session";
 import { sendCode, verifyCode } from "./signin";
 import { randomToken, signAccess, signRefresh, verifyRefresh } from "./tokens";
 
@@ -34,20 +33,24 @@ export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<
 export interface OAuthOptions {
   // The path of the MCP endpoint, such as /mcp.
   path: string;
-  realm: string;
   secret: string;
-  // The binding of the list of admin addresses.
-  admins?: string;
+  // True if the user can allow a client the access of /mcp.
+  canAllow: (user: User) => boolean;
   authDO: () => DurableObjectStub<AuthDO>;
   // The fetch of the client documents. The default is the global fetch.
   fetch?: FetchFn;
   // The private JWK of the ID tokens, and its binding. With none, the server
   // gives no ID token.
-  oidcKey?: { binding: string; value: string };
+  oidcKey?: OidcKey;
+}
+
+export interface OidcKey {
+  binding: string;
+  value: string;
 }
 
 // The life of an access token of /mcp.
-export const MCP_ACCESS_SECONDS = 60 * 60;
+const MCP_ACCESS_SECONDS = 60 * 60;
 
 const AUTHORIZE = "/oauth/authorize";
 const TOKEN = "/oauth/token";
@@ -64,15 +67,13 @@ const DOC_TIMEOUT_MS = 5_000;
 const DOC_MAX_AGE = 24 * 60 * 60;
 const DOC_DEFAULT_AGE = 5 * 60;
 const MAX_FORM = 8 * 1024;
-
-type Env = Record<string, unknown>;
+const MAX_CLIENTS = 1000;
 
 // The URL of the resource metadata, for the WWW-Authenticate header of a 401.
 export function resourceMetadataUrl(origin: string, path: string): string {
   return `${origin}${RESOURCE_METADATA}${path}`;
 }
 
-// The answer of an OAuth route, or undefined if the path is not one.
 // True if the path is a route of oauth(). mcp() checks it before it reads the
 // bindings, so a request to another route of the app does not depend on them.
 export function isOAuthPath(pathname: string, mcpPath: string): boolean {
@@ -80,7 +81,8 @@ export function isOAuthPath(pathname: string, mcpPath: string): boolean {
   return paths.includes(pathname);
 }
 
-export async function oauth(request: Request, env: unknown, options: OAuthOptions): Promise<Response | undefined> {
+// The answer of an OAuth route, or undefined if the path is not one.
+export async function oauth(request: Request, options: OAuthOptions): Promise<Response | undefined> {
   const url = new URL(request.url);
   const resource = `${url.origin}${options.path}`;
   const isResourceMetadata = url.pathname === RESOURCE_METADATA || url.pathname === `${RESOURCE_METADATA}${options.path}`;
@@ -115,7 +117,7 @@ export async function oauth(request: Request, env: unknown, options: OAuthOption
       ...oidcFields,
     });
   }
-  const ctx: Context = { url, resource, env: env as Env, options };
+  const ctx: Context = { url, resource, options };
   if (url.pathname === AUTHORIZE) return authorize(request, ctx);
   if (url.pathname === TOKEN) return token(request, ctx);
   return undefined;
@@ -124,19 +126,18 @@ export async function oauth(request: Request, env: unknown, options: OAuthOption
 interface Context {
   url: URL;
   resource: string;
-  env: Env;
   options: OAuthOptions;
 }
 
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST",
-  "access-control-allow-headers": "content-type, mcp-protocol-version",
+  "access-control-allow-headers": "content-type",
 };
 
 function metadata(request: Request, body: object, maxAge = 3600): Response {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET" } });
+  if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
   return Response.json(body, { headers: { ...CORS, "cache-control": `max-age=${maxAge}` } });
 }
 
@@ -156,7 +157,7 @@ const ClientDocument = z.object({
   token_endpoint_auth_method: z.literal("none").optional(),
 });
 
-// The client documents of this isolate, by URL.
+// The client documents of this isolate, by URL, oldest first.
 const clients = new Map<string, { client: Client; until: number }>();
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -187,6 +188,7 @@ async function clientDocument(id: string, fetchFn: FetchFn): Promise<Client | { 
   const now = Date.now();
   const cached = clients.get(id);
   if (cached && cached.until > now) return cached.client;
+  if (cached) clients.delete(id);
 
   let res: Response;
   try {
@@ -216,6 +218,8 @@ async function clientDocument(id: string, fetchFn: FetchFn): Promise<Client | { 
   const cacheControl = res.headers.get("cache-control") ?? "";
   if (!/no-store/.test(cacheControl)) {
     const age = Number(/max-age=(\d+)/.exec(cacheControl)?.[1] ?? DOC_DEFAULT_AGE);
+    const oldest = clients.keys().next().value;
+    if (clients.size >= MAX_CLIENTS && oldest !== undefined) clients.delete(oldest);
     clients.set(id, { client, until: now + Math.min(age, DOC_MAX_AGE) * 1000 });
   }
   return client;
@@ -256,12 +260,49 @@ interface Grant {
   challenge: string;
   scope: string;
   nonce: string | null;
-  // The scope has openid: the client gets an ID token, and no access.
-  oidc: boolean;
+  terms: Terms;
+}
+
+// What the kind of a grant decides: the resource of the code, if canAllow
+// applies, and the texts of the consent page, in HTML.
+interface Terms {
+  kind: GrantKind;
+  resource: string | null;
+  adminOnly: boolean;
+  title: string;
+  what: string;
+}
+
+// The terms of a grant, or the OAuth error of the request. The scope openid
+// asks for an ID token, which needs the OIDC key. Each other scope asks for
+// the access of /mcp.
+function grantOf(ctx: Context, client: Client, scope: string, resource: string | null): Terms | { error: string; description: string } {
+  const name = escape(client.name);
+  const clientHost = escape(new URL(client.id).host);
+  const isOpenId = scope.split(" ").includes("openid");
+  if (isOpenId) {
+    if (ctx.options.oidcKey === undefined) return { error: "invalid_scope", description: "this server gives no ID token" };
+    if (resource !== null) return { error: "invalid_target", description: "a request with the scope openid has no resource" };
+    return {
+      kind: "id",
+      resource: null,
+      adminOnly: false,
+      title: `${name} wants to know your email`,
+      what: `<p>The app <b>${name}</b> of <b>${clientHost}</b> gets your email address. It gets no access to this site.</p>`,
+    };
+  }
+  if (resource !== null && resource !== ctx.resource) return { error: "invalid_target", description: `the resource must be ${ctx.resource}` };
+  return {
+    kind: "access",
+    resource: ctx.resource,
+    adminOnly: true,
+    title: `${name} wants to manage ${escape(ctx.url.host)}`,
+    what: `<p>The app <b>${name}</b> of <b>${clientHost}</b> asks for admin access: it can read and change each database, user, mailbox and file of this site.</p>`,
+  };
 }
 
 async function authorize(request: Request, ctx: Context): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+  if (request.method !== "GET" && request.method !== "POST") return methodNotAllowed("GET, POST");
   const q = ctx.url.searchParams;
   const clientId = q.get("client_id") ?? "";
   const client = await clientDocument(clientId, ctx.options.fetch ?? ((i, init) => fetch(i, init)));
@@ -278,26 +319,23 @@ async function authorize(request: Request, ctx: Context): Promise<Response> {
     return fail("invalid_request", "the request needs a code_challenge with the method S256");
   }
   const scope = (q.get("scope") ?? "").split(" ").filter(Boolean).join(" ");
-  const oidc = hasOpenId(scope);
-  const resource = q.get("resource");
-  if (oidc && ctx.options.oidcKey === undefined) return fail("invalid_scope", "this server gives no ID token");
-  if (oidc && resource !== null) return fail("invalid_target", "a request with the scope openid has no resource");
-  if (resource !== null && resource !== ctx.resource) return fail("invalid_target", `the resource must be ${ctx.resource}`);
+  const terms = grantOf(ctx, client, scope, q.get("resource"));
+  if ("error" in terms) return fail(terms.error, terms.description);
   const nonce = q.get("nonce");
   if (nonce !== null && nonce.length > 256) return fail("invalid_request", "the nonce is too long");
-  const grant: Grant = { client, redirectUri, state, challenge, scope, nonce, oidc };
+  const grant: Grant = { client, redirectUri, state, challenge, scope, nonce, terms };
 
   const auth = ctx.options.authDO();
   if (request.method === "GET") {
     const user = await browserUser(request, ctx);
     if (!user) return consentPage(ctx, grant, { step: "email" });
     // A second sign-in to the same OIDC client shows no page.
-    if (oidc && (await auth.oauthGranted(user.user.id, client.id))) return allowFor(ctx, grant, user.user, user.cookies);
-    return consentPage(ctx, grant, { user: user.user, cookies: user.cookies });
+    const isGranted = terms.kind === "id" && (await auth.oauthGranted(user.user.id, client.id));
+    if (isGranted) return allowFor(ctx, grant, user.user, user.cookies);
+    return consentPage(ctx, grant, { user: user.user, cookies: user.cookies, allowed: mayAllow(ctx, grant, user.user) });
   }
 
-  // A POST must come from this page, not from another site.
-  if (request.headers.get("origin") !== ctx.url.origin) return errorPage(403, "the request must come from this page");
+  if (!fromPage(request)) return errorPage(403, "the request must come from this page");
   const form = await readForm(request);
   if (!form) return errorPage(400, "the form is not valid");
   const action = form.get("action");
@@ -333,19 +371,20 @@ async function browserUser(request: Request, ctx: Context): Promise<{ user: User
   return user ? { user, cookies: session.cookies } : undefined;
 }
 
-function isAdmin(ctx: Context, user: User): boolean {
-  const auth = { role: "authenticated" as const, sub: user.id, email: user.email, groups: user.groups };
-  return adminOf(ctx.env, auth, ctx.options.admins) !== undefined;
+function mayAllow(ctx: Context, grant: Grant, user: User): boolean {
+  return !grant.terms.adminOnly || ctx.options.canAllow(user);
 }
 
 async function allowFor(ctx: Context, grant: Grant, user: User, cookies: string[]): Promise<Response> {
-  if (!grant.oidc && !isAdmin(ctx, user)) return consentPage(ctx, grant, { user, cookies }, 403);
+  const allowed = mayAllow(ctx, grant, user);
+  if (!allowed) return consentPage(ctx, grant, { user, cookies, allowed }, 403);
   const code = await ctx.options.authDO().oauthGrant(user.id, {
     client_id: grant.client.id,
     client_name: grant.client.name,
     redirect_uri: grant.redirectUri,
     code_challenge: grant.challenge,
-    resource: grant.oidc ? "" : ctx.resource,
+    kind: grant.terms.kind,
+    resource: grant.terms.resource,
     scope: grant.scope,
     nonce: grant.nonce,
   });
@@ -373,7 +412,7 @@ const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 
 async function token(request: Request, ctx: Context): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  if (request.method !== "POST") return methodNotAllowed("POST");
   const form = await readForm(request);
   if (!form) return tokenError("invalid_request", "the body must be application/x-www-form-urlencoded");
   const auth = ctx.options.authDO();
@@ -395,26 +434,30 @@ async function token(request: Request, ctx: Context): Promise<Response> {
       resource: form.get("resource") ?? undefined,
     });
     if (!r.ok) return tokenError("invalid_grant", r.reason);
-    if (r.sid === null) return issueIdToken(ctx, r.user, clientId, r.scope, r.nonce);
-    return issue(ctx, r.user, r.sid, r.counter, r.client_name);
+    switch (r.kind) {
+      case "id":
+        return issueIdToken(ctx, r.user, clientId, r.scope, r.nonce);
+      case "session":
+        return issue(ctx, r.user, r.sid, r.counter, r.client_name);
+    }
   }
 
   const t = await verifyRefresh(ctx.options.secret, form.get("refresh_token") ?? "");
   if (!t) return tokenError("invalid_grant", "the refresh_token is not valid");
   const r = await auth.refresh(t.sid, t.counter, clientId);
   if (!r.ok) return tokenError("invalid_grant", "the refresh_token is not valid");
-  return issue(ctx, r.user, r.sid, r.counter, r.client_name ?? clientId);
+  return issue(ctx, r.user, r.sid, r.counter, r.client_name);
 }
 
-async function issue(ctx: Context, user: User, sid: string, counter: number, client: string): Promise<Response> {
+async function issue(ctx: Context, user: User, sid: string, counter: number, clientName: string | null): Promise<Response> {
   // A user who is no longer an admin loses the session.
-  if (!isAdmin(ctx, user)) {
+  if (!ctx.options.canAllow(user)) {
     await ctx.options.authDO().signOut(sid);
     return tokenError("invalid_grant", `${user.email} is not an admin`);
   }
   const access = await signAccess(ctx.options.secret, user, sid, Date.now(), {
     aud: ctx.resource,
-    client,
+    client: clientName ?? undefined,
     seconds: MCP_ACCESS_SECONDS,
   });
   const body = {
@@ -423,7 +466,7 @@ async function issue(ctx: Context, user: User, sid: string, counter: number, cli
     expires_in: MCP_ACCESS_SECONDS,
     refresh_token: await signRefresh(ctx.options.secret, sid, counter),
   };
-  return Response.json(body, { headers: { ...CORS, "cache-control": "no-store" } });
+  return tokenJson(body);
 }
 
 // The answer for a code with the scope openid. The client keeps its own
@@ -431,7 +474,7 @@ async function issue(ctx: Context, user: User, sid: string, counter: number, cli
 // answer, so it gets a random one, which no route of durabase accepts.
 async function issueIdToken(ctx: Context, user: User, clientId: string, scope: string, nonce: string | null): Promise<Response> {
   const oidcKey = ctx.options.oidcKey;
-  if (!oidcKey) throw new Error("the server has no OIDC signing key");
+  if (!oidcKey) return tokenError("invalid_grant", "this server gives no ID token");
   const key = await signingKey(oidcKey.value, oidcKey.binding);
   const body = {
     access_token: randomToken(),
@@ -440,11 +483,15 @@ async function issueIdToken(ctx: Context, user: User, clientId: string, scope: s
     scope,
     id_token: await signIdToken(key, { issuer: ctx.url.origin, user, clientId, nonce }),
   };
-  return Response.json(body, { headers: { ...CORS, "cache-control": "no-store" } });
+  return tokenJson(body);
 }
 
 function tokenError(error: string, description: string): Response {
-  return Response.json({ error, error_description: description }, { status: 400, headers: { ...CORS, "cache-control": "no-store" } });
+  return tokenJson({ error, error_description: description }, 400);
+}
+
+function tokenJson(body: object, status = 200): Response {
+  return Response.json(body, { status, headers: { ...CORS, "cache-control": "no-store" } });
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +500,7 @@ function tokenError(error: string, description: string): Response {
 type View =
   | { step: "email"; message?: string }
   | { step: "code"; email: string; message?: string }
-  | { user: User; cookies: string[] };
+  | { user: User; cookies: string[]; allowed: boolean };
 
 function escape(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -489,20 +536,14 @@ function errorPage(status: number, message: string): Response {
 
 function consentPage(ctx: Context, grant: Grant, view: View, status = 200, cookies: string[] = []): Response {
   const redirect = new URL(grant.redirectUri);
-  const clientHost = new URL(grant.client.id).host;
   const action = escape(ctx.url.pathname + ctx.url.search);
   const local = isLoopback(redirect);
-  const name = escape(grant.client.name);
-  const what = grant.oidc
-    ? `<p>The app <b>${name}</b> of <b>${escape(clientHost)}</b> gets your email address. It gets no access to this site.</p>`
-    : `<p>The app <b>${name}</b> of <b>${escape(clientHost)}</b> asks for admin access: it can read and change each database, user, mailbox and file of this site.</p>`;
-  const title = grant.oidc ? `${name} wants to know your email` : `${name} wants to manage ${escape(ctx.url.host)}`;
-  const parts = [`<h1>${title}</h1>`, `<div class="box">${what}`, `<p>After you allow it, the browser goes to <b>${escape(redirect.host)}</b>.</p></div>`];
+  const parts = [`<h1>${grant.terms.title}</h1>`, `<div class="box">${grant.terms.what}`, `<p>After you allow it, the browser goes to <b>${escape(redirect.host)}</b>.</p></div>`];
   if (local) {
     parts.push(`<div class="box warn"><p>This app runs on your computer. Allow it only if you started it just now.</p></div>`);
   }
   if ("user" in view) {
-    if (!grant.oidc && !isAdmin(ctx, view.user)) {
+    if (!view.allowed) {
       parts.push(`<p class="error">${escape(view.user.email)} is not an admin.</p>`);
       parts.push(emailForm(action));
     } else {
