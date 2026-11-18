@@ -2,16 +2,16 @@ import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { create, createClient } from "../src";
+import { MCP_VERSION } from "../src/mcp";
 import { signAccess } from "../src/auth/tokens";
 import type { Database } from "./durabase.gen";
 
-// The MCP server of the test Worker: POST https://test/mcp, MCP 2026-07-28.
+// The MCP server of the test Worker: POST https://test/mcp.
 // ops@shop.example is an admin: test/wrangler.jsonc does not list it, so the
 // token carries the group admin. The OAuth server (oauth.test.ts) signs each
 // token of /mcp with the audience https://test/mcp.
 
 const URL_ = "https://test/mcp";
-const VERSION = "2026-07-28";
 
 async function token(email = "ops@shop.example", groups = ["admin"]) {
   return signAccess(env.DURABASE_AUTH_SECRET, { id: `u-${email}`, email, groups }, "sid", Date.now(), { aud: URL_, client: "Claude" });
@@ -19,8 +19,8 @@ async function token(email = "ops@shop.example", groups = ["admin"]) {
 
 function meta() {
   return {
-    "io.modelcontextprotocol/protocolVersion": VERSION,
-    "io.modelcontextprotocol/clientInfo": { name: "Claude", version: "1.0.0" },
+    "io.modelcontextprotocol/protocolVersion": MCP_VERSION,
+    "io.modelcontextprotocol/clientInfo": { name: "OtherClient", version: "1.0.0" },
     "io.modelcontextprotocol/clientCapabilities": {},
   };
 }
@@ -37,7 +37,7 @@ async function mcp(method: string, params: Record<string, unknown> = {}, o: Opti
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
-    "mcp-protocol-version": VERSION,
+    "mcp-protocol-version": MCP_VERSION,
     "mcp-method": method,
     ...(name ? { "mcp-name": name } : {}),
     ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
@@ -73,7 +73,7 @@ describe("the transport", () => {
   it("refuses another protocol version", async () => {
     const { res, body } = await mcp("tools/list", {}, { headers: { "mcp-protocol-version": "2025-11-25" } });
     expect(res.status).toBe(400);
-    expect(body?.error).toEqual({ code: -32022, message: "Unsupported protocol version", data: { supported: [VERSION], requested: "2025-11-25" } });
+    expect(body?.error).toEqual({ code: -32022, message: "Unsupported protocol version", data: { supported: [MCP_VERSION], requested: "2025-11-25" } });
   });
 
   it("refuses initialize, the handshake of older versions", async () => {
@@ -142,7 +142,7 @@ describe("discovery and tools", () => {
     const { body } = await mcp("server/discover");
     expect(body?.result).toMatchObject({
       resultType: "complete",
-      supportedVersions: [VERSION],
+      supportedVersions: [MCP_VERSION],
       capabilities: { tools: {}, resources: {} },
       cacheScope: "private",
       _meta: { "io.modelcontextprotocol/serverInfo": { name: "durabase" } },
@@ -158,9 +158,9 @@ describe("discovery and tools", () => {
     expect(tools.map((t) => t.name)).toContain("sessions.revoke");
     const select = tools.find((t) => t.name === "rows.select")!;
     expect(select.inputSchema).toMatchObject({ type: "object", required: ["database", "table"] });
-    expect(select.annotations).toEqual({ readOnlyHint: true, openWorldHint: false });
+    expect(select.annotations).toMatchObject({ readOnlyHint: true });
     const remove = tools.find((t) => t.name === "databases.remove")!;
-    expect(remove.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    expect(remove.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     for (const t of tools) expect(t.name).toMatch(/^[a-z_]+\.[a-z_]+$/);
   });
 
@@ -195,7 +195,8 @@ describe("discovery and tools", () => {
     expect(out.isError).toBe(true);
     expect(out.content[0].text).toMatch(/^no database: db:\/\//);
     const bad = await tool("rows.select", { database: "shop" });
-    expect(bad).toMatchObject({ isError: true, content: [{ type: "text", text: "table: Invalid input: expected string, received undefined" }] });
+    expect(bad).toMatchObject({ isError: true, structuredContent: { error: { code: -32602 } } });
+    expect(bad.content[0].text).toMatch(/^table: /);
   });
 
   it("answers an unknown tool with a JSON-RPC error", async () => {

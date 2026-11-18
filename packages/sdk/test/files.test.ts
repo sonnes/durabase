@@ -103,7 +103,6 @@ describe("uploads over HTTP", () => {
     const name = freshName();
     const anon = await put(name, "hi");
     expect(anon.status).toBe(403);
-    expect(anon.status).toBe(403);
     expect(anon.body).toEqual({ error: { code: -32005, message: `no access to insert files://media/${name}` } });
     expect(await r2Keys(`media/${name}/`)).toEqual([]);
 

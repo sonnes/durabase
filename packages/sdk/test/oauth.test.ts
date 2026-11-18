@@ -1,8 +1,10 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { create, createClient, type Mailbox } from "../src";
+import { create } from "../src";
+import { REFRESH_COOKIE } from "../src/auth/session";
 import { signAccess } from "../src/auth/tokens";
+import { browserUser, lastCode, pkce } from "./helpers";
 
 // The OAuth 2.1 server of /mcp, in the test Worker at https://test. The
 // client documents come from the fake fetch of test/worker.ts:
@@ -22,50 +24,6 @@ function freshEmail(): string {
 
 function authDO() {
   return env.AUTH.get(env.AUTH.idFromName("main"));
-}
-
-function cookieHeader(res: Response): string {
-  return res.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
-}
-
-async function lastCode(email: string): Promise<string> {
-  const mail = createClient<Mailbox>("mail://orders@shop.example", { env });
-  const { data } = await mail
-    .from("messages")
-    .select("text")
-    .eq("folder", "outbox")
-    .like("to_addresses", `%${email}%`)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  return /Or type this code: (\d{6})/.exec(data?.[0]?.text ?? "")?.[1] ?? "";
-}
-
-// Signs in a fresh user in the browser, and gives the cookies. With admin,
-// the user row gets the group admin.
-async function browserUser(admin = true): Promise<{ id: string; email: string; cookie: string }> {
-  const email = freshEmail();
-  const json = { origin: ORIGIN, "content-type": "application/json" };
-  await SELF.fetch(`${ORIGIN}/auth/main/otp`, { method: "POST", headers: json, body: JSON.stringify({ email }) });
-  const code = await lastCode(email);
-  const res = await SELF.fetch(`${ORIGIN}/auth/main/verify`, { method: "POST", headers: json, body: JSON.stringify({ email, code }) });
-  const { user } = (await res.json()) as { user: { id: string } };
-  if (admin) await authDO().setGroups(user.id, ["admin"]);
-  return { id: user.id, email, cookie: cookieHeader(res) };
-}
-
-function base64url(bytes: ArrayBuffer): string {
-  let s = "";
-  for (const c of new Uint8Array(bytes)) s += String.fromCharCode(c);
-  return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-async function pkce(): Promise<{ verifier: string; challenge: string }> {
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)).buffer);
-  const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  return { verifier, challenge };
 }
 
 function authorizeUrl(params: Record<string, string>): string {
@@ -101,7 +59,7 @@ async function token(form: Record<string, string>) {
 
 // An admin allows Claude. Gives the code of the redirect and the verifier.
 async function allow(params: Record<string, string> = {}) {
-  const { id, cookie } = await browserUser();
+  const { id, cookie } = await browserUser(["admin"]);
   const { verifier, challenge } = await pkce();
   const res = await post(authorizeUrl({ code_challenge: challenge, ...params }), { action: "allow" }, { cookie });
   expect(res.status).toBe(303);
@@ -195,7 +153,7 @@ describe("the consent page", () => {
   });
 
   it("shows Allow to an admin", async () => {
-    const { email, cookie } = await browserUser();
+    const { email, cookie } = await browserUser(["admin"]);
     const { challenge } = await pkce();
     const html = await (await SELF.fetch(authorizeUrl({ code_challenge: challenge }), { headers: { cookie } })).text();
     expect(html).toContain(email);
@@ -234,14 +192,14 @@ describe("the consent page", () => {
   });
 
   it("refuses a POST from another site", async () => {
-    const { cookie } = await browserUser();
+    const { cookie } = await browserUser(["admin"]);
     const { challenge } = await pkce();
     const res = await post(authorizeUrl({ code_challenge: challenge }), { action: "allow" }, { cookie, origin: "https://evil.example" });
     expect(res.status).toBe(403);
   });
 
   it("refuses a POST with no Origin", async () => {
-    const { cookie } = await browserUser();
+    const { cookie } = await browserUser(["admin"]);
     const { challenge } = await pkce();
     const res = await SELF.fetch(authorizeUrl({ code_challenge: challenge }), {
       method: "POST",
@@ -262,7 +220,7 @@ describe("the consent page", () => {
   });
 
   it("redirects with access_denied on Deny", async () => {
-    const { cookie } = await browserUser();
+    const { cookie } = await browserUser(["admin"]);
     const { challenge } = await pkce();
     const res = await post(authorizeUrl({ code_challenge: challenge }), { action: "deny" }, { cookie });
     const to = new URL(res.headers.get("location")!);
@@ -271,7 +229,7 @@ describe("the consent page", () => {
   });
 
   it("signs in an admin with the email code, and allows in one step", async () => {
-    const { email } = await browserUser();
+    const { email } = await browserUser(["admin"]);
     const { challenge } = await pkce();
     const url = authorizeUrl({ code_challenge: challenge });
     const sent = await post(url, { action: "email", email });
@@ -294,7 +252,7 @@ describe("the consent page", () => {
   });
 
   it("refuses a user who is not an admin", async () => {
-    const { email, cookie } = await browserUser(false);
+    const { email, cookie } = await browserUser();
     const { challenge } = await pkce();
     const res = await post(authorizeUrl({ code_challenge: challenge }), { action: "allow" }, { cookie });
     expect(res.status).toBe(403);
@@ -399,7 +357,7 @@ describe("the audiences", () => {
     const { refresh_token } = await tokens();
     const res = await SELF.fetch(`${ORIGIN}/db/session/rpc/whoami`, {
       method: "POST",
-      headers: { origin: ORIGIN, cookie: `__Host-durabase-refresh=${refresh_token}` },
+      headers: { origin: ORIGIN, cookie: `${REFRESH_COOKIE}=${refresh_token}` },
     });
     expect(await res.json()).toMatchObject({ role: "anon" });
   });

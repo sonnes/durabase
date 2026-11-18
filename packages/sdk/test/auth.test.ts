@@ -1,9 +1,10 @@
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { createClient, type Mailbox } from "../src";
+import { createClient } from "../src";
 import { AUTH_ROUTES, authPath, type AuthRoute } from "../src/auth/routes";
 import { signAccess, signRefresh } from "../src/auth/tokens";
+import { cookieHeader, lastEmail } from "./helpers";
 
 // The test Worker serves https://test. The Auth DO sends the sign-in email
 // from the mailbox orders@shop.example, and the links go to
@@ -28,31 +29,6 @@ async function authCall(route: AuthRoute, params: object = {}, headers: Record<s
   const json = res.status === 204 ? null : await res.json();
   const body = (res.ok ? { result: json } : { error: json }) as { result?: any; error?: { code: number; message: string; data?: any } };
   return { res, body };
-}
-
-// The link and the code of the last sign-in email to this address.
-async function lastEmail(email: string): Promise<{ link: string; code: string }> {
-  const mail = createClient<Mailbox>("mail://orders@shop.example", { env });
-  const { data } = await mail
-    .from("messages")
-    .select("text", "to_addresses")
-    .eq("folder", "outbox")
-    .like("to_addresses", `%${email}%`)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  const text = data?.[0]?.text ?? "";
-  return {
-    link: /Sign in: (\S+)/.exec(text)?.[1] ?? "",
-    code: /Or type this code: (\d{6})/.exec(text)?.[1] ?? "",
-  };
-}
-
-// The cookies of a response, as one Cookie header.
-function cookieHeader(res: Response): string {
-  return res.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
 }
 
 async function signIn(email: string): Promise<string> {

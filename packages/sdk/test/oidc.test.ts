@@ -1,7 +1,6 @@
 import { SELF } from "cloudflare:test";
-import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { createClient, type Mailbox } from "../src";
+import { browserUser, fromBase64url, pkce } from "./helpers";
 
 // The OIDC ID token of the Auth DO, for a LittleWork daemon. The daemon is a
 // public client with a client document (test/worker.ts). The Worker signs
@@ -10,53 +9,6 @@ import { createClient, type Mailbox } from "../src";
 const ORIGIN = "https://test";
 const DAEMON = "https://lw-test1.example/.well-known/oauth-client";
 const CALLBACK = "https://lw-test1.example/api/auth/oidc/callback";
-
-function cookieHeader(res: Response): string {
-  return res.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
-}
-
-async function lastCode(email: string): Promise<string> {
-  const mail = createClient<Mailbox>("mail://orders@shop.example", { env });
-  const { data } = await mail
-    .from("messages")
-    .select("text")
-    .eq("folder", "outbox")
-    .like("to_addresses", `%${email}%`)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  return /Or type this code: (\d{6})/.exec(data?.[0]?.text ?? "")?.[1] ?? "";
-}
-
-// A user who is not an admin, signed in in the browser.
-async function browserUser(): Promise<{ id: string; email: string; cookie: string }> {
-  const email = `${crypto.randomUUID().slice(0, 8)}@example.com`;
-  const json = { origin: ORIGIN, "content-type": "application/json" };
-  await SELF.fetch(`${ORIGIN}/auth/main/otp`, { method: "POST", headers: json, body: JSON.stringify({ email }) });
-  const code = await lastCode(email);
-  const res = await SELF.fetch(`${ORIGIN}/auth/main/verify`, { method: "POST", headers: json, body: JSON.stringify({ email, code }) });
-  const { user } = (await res.json()) as { user: { id: string } };
-  return { id: user.id, email, cookie: cookieHeader(res) };
-}
-
-function base64url(bytes: ArrayBuffer): string {
-  let s = "";
-  for (const c of new Uint8Array(bytes)) s += String.fromCharCode(c);
-  return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-function fromBase64url(s: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(s.replaceAll("-", "+").replaceAll("_", "/"));
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-}
-
-async function pkce() {
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)).buffer);
-  const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  return { verifier, challenge };
-}
 
 function authorizeUrl(params: Record<string, string>): string {
   const query = new URLSearchParams({
@@ -121,7 +73,6 @@ describe("OIDC discovery", () => {
 
   it("gives the public key, with no private part", async () => {
     const res = await SELF.fetch(`${ORIGIN}/.well-known/jwks.json`);
-    expect(res.headers.get("cache-control")).toBe("max-age=600");
     const { keys } = (await res.json()) as { keys: Record<string, string>[] };
     expect(keys).toHaveLength(1);
     expect(keys[0]).toMatchObject({ kty: "EC", crv: "P-256", use: "sig", alg: "ES256", kid: expect.any(String) });

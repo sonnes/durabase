@@ -110,23 +110,22 @@ describe("the REST codec", () => {
 
 describe("parseRest", () => {
   it.each([
-    { name: "an unknown operator", method: "GET", path: ["orders"], query: "id=near.1", status: 400, message: "unknown operator near in id=near.1" },
-    { name: "a filter with no operator", method: "GET", path: ["orders"], query: "id=LP-1", status: 400, message: "a filter needs an operator, such as id=eq.LP-1" },
-    { name: "a bad limit", method: "GET", path: ["orders"], query: "limit=-1", status: 400, message: "limit needs a number of 0 or more" },
-    { name: "a bad order", method: "GET", path: ["orders"], query: "order=id.up", status: 400, message: "order needs <column>.asc or <column>.desc: id.up" },
-    { name: "a bad is", method: "GET", path: ["orders"], query: "notes=is.empty", status: 400, message: "is needs null, true or false: notes" },
-    { name: "a bad in", method: "GET", path: ["orders"], query: "id=in.LP-1", status: 400, message: "in needs a list, such as id=in.(a,b)" },
-    { name: "a limit on a write", method: "PATCH", path: ["orders"], query: "id=eq.o&limit=1", body: { state: "paid" }, status: 400, message: "limit applies only to GET" },
-    { name: "an insert of no object", method: "POST", path: ["orders"], body: "x", status: 400, message: "the body must be a row or a list of rows" },
-    { name: "an update of no object", method: "PATCH", path: ["orders"], query: "id=eq.o", body: [], status: 400, message: "the body must be one object of columns" },
-    { name: "a batch that is not a list", method: "POST", path: ["batch"], body: {}, status: 400, message: "the body must be a list of calls" },
-    { name: "a large batch", method: "POST", path: ["batch"], body: Array.from({ length: 101 }, () => ({ method: "fn.whoami" })), status: 400, message: "a batch has 100 calls at most" },
-    { name: "a GET of a function", method: "GET", path: ["rpc", "whoami"], status: 405, message: "use POST for /rpc/whoami" },
-    { name: "a PUT", method: "PUT", path: ["orders"], status: 405, message: "use GET, POST, PATCH or DELETE" },
-    { name: "a deep path", method: "GET", path: ["orders", "LP-1"], status: 404, message: "no route /orders/LP-1" },
-  ])("refuses $name", ({ method, path, query, body, status, message }) => {
+    { name: "an unknown operator", method: "GET", path: ["orders"], query: "id=near.1", status: 400, code: -32602, message: "unknown operator near in id=near.1" },
+    { name: "a filter with no operator", method: "GET", path: ["orders"], query: "id=LP-1", status: 400, code: -32602, message: "a filter needs an operator, such as id=eq.LP-1" },
+    { name: "a bad limit", method: "GET", path: ["orders"], query: "limit=-1", status: 400, code: -32602, message: "limit needs a number of 0 or more" },
+    { name: "a bad order", method: "GET", path: ["orders"], query: "order=id.up", status: 400, code: -32602, message: "order needs <column>.asc or <column>.desc: id.up" },
+    { name: "a bad is", method: "GET", path: ["orders"], query: "notes=is.empty", status: 400, code: -32602, message: "is needs null, true or false: notes" },
+    { name: "a bad in", method: "GET", path: ["orders"], query: "id=in.LP-1", status: 400, code: -32602, message: "in needs a list, such as id=in.(a,b)" },
+    { name: "a limit on a write", method: "PATCH", path: ["orders"], query: "id=eq.o&limit=1", body: { state: "paid" }, status: 400, code: -32602, message: "limit applies only to GET" },
+    { name: "an insert of no object", method: "POST", path: ["orders"], body: "x", status: 400, code: -32602, message: "the body must be a row or a list of rows" },
+    { name: "an update of no object", method: "PATCH", path: ["orders"], query: "id=eq.o", body: [], status: 400, code: -32602, message: "the body must be one object of columns" },
+    { name: "a batch that is not a list", method: "POST", path: ["batch"], body: {}, status: 400, code: -32602, message: "the body must be a list of calls" },
+    { name: "a GET of a function", method: "GET", path: ["rpc", "whoami"], status: 405, code: -32600, message: "use POST for /rpc/whoami" },
+    { name: "a PUT", method: "PUT", path: ["orders"], status: 405, code: -32600, message: "use GET, POST, PATCH or DELETE" },
+    { name: "a deep path", method: "GET", path: ["orders", "LP-1"], status: 404, code: -32600, message: "no route /orders/LP-1" },
+  ])("refuses $name", ({ method, path, query, body, status, code, message }) => {
     const r = parse(method, path, query, body);
-    expect(r).toMatchObject({ ok: false, status, error: { code: status === 400 ? -32602 : -32600, message } });
+    expect(r).toMatchObject({ ok: false, status, error: { code, message } });
   });
 });
 

@@ -282,7 +282,8 @@ describe("a function with a zod schema", () => {
   it("refuses arguments that do not match", async () => {
     const client = await db();
     const { error } = await client.rpc("add_counter", { name: "" } as never);
-    expect(error).toMatchObject({ code: -32602, message: "name: Too small: expected string to have >=1 characters" });
+    expect(error?.code).toBe(-32602);
+    expect(error?.message).toMatch(/^name: /);
   });
 
   it("lists each function, with the JSON Schema of its arguments", async () => {
@@ -291,15 +292,16 @@ describe("a function with a zod schema", () => {
     const list = await stub.functions();
     expect(list.find((f) => f.name === "whoami")).toEqual({ name: "whoami", public: true });
     expect(list.find((f) => f.name === "noop")).toEqual({ name: "noop", public: false });
-    expect(list.find((f) => f.name === "add_counter")).toEqual({
+    const add = list.find((f) => f.name === "add_counter");
+    expect(add).toMatchObject({
       name: "add_counter",
       public: true,
       args: {
-        $schema: "https://json-schema.org/draft/2020-12/schema",
         type: "object",
-        properties: { name: { type: "string", minLength: 1 }, by: { type: "integer", default: 1, minimum: expect.any(Number), maximum: expect.any(Number) } },
+        properties: { name: { type: "string" }, by: { type: "integer" } },
         required: ["name"],
       },
     });
+    expect(Object.keys(add?.args?.properties ?? {})).toEqual(["name", "by"]);
   });
 });

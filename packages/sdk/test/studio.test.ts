@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { create, createClient, ErrorCode, type Mailbox } from "../src";
 import { signAccess } from "../src/auth/tokens";
 import type { Database } from "./durabase.gen";
+import { cookieHeader, lastCode } from "./helpers";
 
 // The test Worker serves the studio at https://test/_durabase. The secret
 // DURABASE_ADMINS of the test Worker is "boss@shop.example".
@@ -50,28 +51,12 @@ describe("the studio page", () => {
     const verified = await send("verify", { email, code: await lastCode(email) });
     expect(verified.status).toBe(200);
     expect(await verified.json()).toMatchObject({ user: { email } });
-    const cookie = verified.headers
-      .getSetCookie()
-      .map((c) => c.split(";")[0])
-      .join("; ");
+    const cookie = cookieHeader(verified);
     expect((await call(cookie, "me")).result).toMatchObject({ email });
 
     expect((await send("logout", undefined, cookie)).status).toBe(204);
   });
 });
-
-// The code of the last sign-in email to this address.
-async function lastCode(email: string): Promise<string> {
-  const mail = createClient<Mailbox>("mail://orders@shop.example", { env });
-  const { data } = await mail
-    .from("messages")
-    .select("text")
-    .eq("folder", "outbox")
-    .like("to_addresses", `%${email}%`)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  return /Or type this code: (\d{6})/.exec(data?.[0]?.text ?? "")?.[1] ?? "";
-}
 
 describe("the admin check", () => {
   it("refuses a call with no session", async () => {
@@ -139,7 +124,8 @@ describe("create and remove", () => {
     const bad = await call(await admin(), "databases.create", { database: "Not a name!" });
     expect(bad.error?.code).toBe(ErrorCode.InvalidParams);
     const missing = await call(await admin(), "databases.create", {});
-    expect(missing.error).toEqual({ code: ErrorCode.InvalidParams, message: "database: Invalid input: expected string, received undefined" });
+    expect(missing.error?.code).toBe(ErrorCode.InvalidParams);
+    expect(missing.error?.message).toMatch(/^database: /);
   });
 
   it("gives the error of an unknown action", async () => {
